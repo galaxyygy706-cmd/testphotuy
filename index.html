@@ -1,0 +1,4737 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Phở Túy - Quản Lý Kho & Định Lượng</title>
+    
+    <!-- PWA & Manifest -->
+    <link rel="manifest" href="manifest.json">
+    <script>
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('sw.js').catch(err => console.log("SW lỗi:", err));
+      }
+    </script>
+
+    <!-- Nạp thư viện Firebase (BẮT BUỘC phải có 2 dòng này để hết lỗi đỏ) -->
+    <script src="https://gstatic.com"></script>
+    <script src="https://gstatic.com"></script>
+
+   <body>
+    <!-- Khu vực thông báo sinh nhật (Đã dời từ head xuống body) -->
+    <div id="birthday-alert" style="display: none; background: linear-gradient(90deg, #d32f2f, #ff5252); color: white; padding: 8px; overflow: hidden; white-space: nowrap; border-radius: 5px; margin: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.2); position: relative; z-index: 9999;">
+        <div id="birthday-text" style="display: inline-block; font-weight: bold; font-size: 14px; animation: marquee 20s linear infinite;">
+            <!-- Chữ sinh nhật sẽ chạy ở đây -->
+        </div>
+    </div>
+    <style>
+/* Hiệu ứng xoay viền cho nút Chọn Bàn */
+.focus-glow {
+    position: relative;
+    overflow: hidden !important;
+    z-index: 1;
+    border: none !important; /* Xóa viền xám mặc định để hiện viền xoay */
+}
+
+.focus-glow::before {
+    content: '';
+    position: absolute;
+    z-index: -2;
+    left: -50%; top: -50%; width: 200%; height: 200%;
+    animation: rotate-border 4s linear infinite;
+}
+
+/* Lớp đệm giữ màu nền và bo góc */
+.focus-glow::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    left: 2px; top: 2px;
+    width: calc(100% - 4px);
+    height: calc(100% - 4px);
+    border-radius: 5px;
+}
+
+/* Đổ màu theo trạng thái bàn */
+.focus-glow.ordering::before { background-image: conic-gradient(transparent, #e91e63, transparent, #f48fb1, transparent); }
+.focus-glow.ordering::after { background: #fff0f3 !important; }
+
+.focus-glow.printed::before, .focus-glow.eating::before { background-image: conic-gradient(transparent, #ff9800, transparent, #ffeb3b, transparent); }
+.focus-glow.printed::after, .focus-glow.eating::after { background: #fff8e1 !important; }
+
+.focus-glow.paid::before { background-image: conic-gradient(transparent, #4caf50, transparent, #81c784, transparent); }
+.focus-glow.paid::after { background: #f1f8e9 !important; }
+
+@keyframes rotate-border {
+    100% { transform: rotate(360deg); }
+}
+
+.served-confirm-btn {
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    background: #4caf50;
+    color: white;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    border: 2px solid white;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+    z-index: 10;
+    cursor: pointer;
+    transition: transform 0.2s;
+}
+
+.served-confirm-btn:hover {
+    transform: scale(1.2);
+    background: #388e3c;
+}
+
+
+
+/* Khung bao ngoài */
+.marquee-container {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    background: rgba(0, 0, 0, 0.8); /* Nền tối để nổi bật chữ */
+    color: white;
+    padding: 10px 0;
+    overflow: hidden;
+    z-index: 9999;
+}
+
+/* Nội dung chạy */
+.marquee-content {
+    display: inline-block;
+    white-space: nowrap;
+    animation: marquee 15s linear infinite; /* Chỉnh 15s để tốc độ vừa phải */
+}
+
+@keyframes marquee {
+    0% { transform: translateX(100vw); }
+    100% { transform: translateX(-100%); }
+}
+
+.highlight-name {
+    color: #ffeb3b;
+    text-shadow: 0 0 5px rgba(255, 235, 59, 0.8);
+    font-weight: bold;
+    text-transform: uppercase;
+}/* Hiệu ứng nháy và thở cho Icon */
+@keyframes icon-pulse {
+    0% { transform: scale(1); filter: drop-shadow(0 0 0px rgba(0,0,0,0)); }
+    50% { transform: scale(1.2); filter: drop-shadow(0 0 8px gold); }
+    100% { transform: scale(1); filter: drop-shadow(0 0 0px rgba(0,0,0,0)); }
+}
+
+/* Class để kích hoạt hiệu ứng */
+.icon-blink {
+    display: inline-block; /* Quan trọng để transform hoạt động */
+    animation: icon-pulse 1.5s infinite ease-in-out;
+}
+
+/* Container chính */
+.table-btn {
+    position: relative;
+    overflow: hidden;
+    z-index: 1;
+    background: #f5f5f5; /* Màu xám nhạt cho bàn trống */
+    border: none !important;
+}
+
+/* Hiệu ứng dải sáng xoay cho các trạng thái có khách */
+.table-btn.ordering::before, 
+.table-btn.eating::before, 
+.table-btn.printed::before, 
+.table-btn.paid::before {
+    content: '';
+    position: absolute;
+    z-index: -2;
+    left: -50%; top: -50%; width: 200%; height: 200%;
+    animation: rotate-border 4s linear infinite;
+}
+
+/* Đổi màu dải sáng xoay */
+.table-btn.ordering::before { background-image: conic-gradient(transparent, #e91e63, transparent, #f48fb1, transparent); }
+.table-btn.eating::before, .table-btn.printed::before { background-image: conic-gradient(transparent, #ff9800, transparent, #ffeb3b, transparent); }
+.table-btn.paid::before { background-image: conic-gradient(transparent, #4caf50, transparent, #81c784, transparent); }
+
+/* LỚP NỀN TRẠNG THÁI: Trả lại màu nền cho bàn */
+.table-btn.ordering::after, .table-btn.eating::after, .table-btn.printed::after, .table-btn.paid::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    left: 3px; top: 3px; /* Độ dày viền */
+    width: calc(100% - 6px);
+    height: calc(100% - 6px);
+    border-radius: 8px;
+}
+
+/* Gán màu nền cụ thể cho từng trạng thái */
+.table-btn.ordering::after { background: #fff0f3; } /* Hồng nhạt */
+.table-btn.eating::after, .table-btn.printed::after { background: #fff8e1; } /* Vàng nhạt */
+.table-btn.paid::after { background: #f1f8e9; } /* Xanh nhạt */
+
+/* Khi bàn được chọn (Active) */
+.table-btn.active {
+    box-shadow: 0 0 0 3px #2e7d32; /* Viền xanh đậm bao quanh khi nhấn chọn */
+}
+
+@keyframes rotate-border {
+    100% { transform: rotate(360deg); }
+}
+
+/* CSS cho nút ngôi sao */
+.btn-gift {
+    background: none;
+    border: none;
+    outline: none;
+    cursor: pointer;
+    font-size: 16px;
+    padding: 0 5px;
+    transition: transform 0.2s; /* Hiệu ứng mượt 0.2 giây */
+}
+
+/* Hiệu ứng khi di chuột vào */
+.btn-gift:hover {
+    transform: scale(1.3); /* Phóng to 1.3 lần */
+    filter: drop-shadow(0 0 2px #ffc107); /* Thêm ánh sáng vàng nhẹ xung quanh sao */
+}
+
+/* Hiệu ứng khi bấm vào */
+.btn-gift:active {
+    transform: scale(0.9); /* Thu nhỏ lại một chút khi nhấn để tạo cảm giác nút bấm */
+}
+/* Khung chứa ảnh cố định */
+.img-wrap {
+    width: 150px !important;  /* Bạn có thể chỉnh lên 80px để ảnh to rõ hơn */
+    height: 80px !important; /* Cố định chiều cao bằng chiều rộng để tạo hình vuông */
+    flex-shrink: 0;
+    position: relative;
+    overflow: hidden;
+    border-radius: 10px;
+    border: 1px solid #eee;
+    background: #f9f9f9; /* Nền xám nhẹ nếu ảnh chưa kịp load */
+}
+
+/* Ép ảnh lấp đầy khung mà không bị méo */
+.img-zoom {
+    width: 100% !important;
+    height: 100% !important;
+    object-of-fit: cover !important; /* QUAN TRỌNG: Giúp ảnh không bị kéo giãn, tự cắt phần thừa */
+    transition: transform 0.4s ease;
+}
+
+/* Đảm bảo nút luôn hiển thị rõ ràng */
+.btn-add-permanent {
+    opacity: 1 !important;
+    visibility: visible !important;
+    transition: transform 0.2s ease, background 0.2s ease !important;
+}
+
+/* Hiệu ứng khi nhấn vào nút (tạo cảm giác nhấn thật) */
+.btn-add-permanent:active {
+    transform: scale(0.9) !important;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.2) !important;
+}
+
+/* Nếu bạn muốn nút nổi bật hơn nữa khi di chuột vào */
+.btn-add-permanent:hover {
+    transform: scale(1.15) !important;
+    filter: brightness(1.2);
+}
+
+/* Khung chứa ảnh */
+.img-container {
+    width: 60px;
+    height: 60px;
+    flex-shrink: 0;
+    position: relative;
+    cursor: pointer;
+    overflow: hidden; /* Cực kỳ quan trọng: Để ảnh không tràn ra ngoài khi phóng to */
+    border-radius: 8px;
+    z-index: 5;
+}
+
+/* Ảnh món ăn */
+.menu-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: transform 0.4s ease; /* Hiệu ứng phóng to mượt mà */
+}
+
+/* Hiệu ứng khi di chuột vào */
+.img-container:hover .menu-img {
+    transform: scale(1.25); /* Phóng to 25% */
+}
+
+/* --- HIỆU ỨNG CHO MENU ĐƠN (XANH) --- */
+.single-neon-glow {
+    position: relative;
+    overflow: hidden;
+    border-radius: 12px;
+    background: white;
+    z-index: 1;
+    /* Neon tỏa sáng ra ngoài */
+    animation: single-neon-pulse 3s infinite ease-in-out;
+}
+
+.single-neon-glow::before {
+    content: '';
+    position: absolute;
+    z-index: -2;
+    left: -50%; top: -50%; width: 200%; height: 200%;
+    background-image: conic-gradient(transparent, #4caf50, transparent, #81c784, transparent);
+    animation: rotate-border 4s linear infinite;
+}
+
+/* --- HIỆU ỨNG CHO COMBO (CAM) --- */
+.combo-neon-glow {
+    position: relative;
+    overflow: hidden;
+    border-radius: 12px;
+    background: white;
+    z-index: 1;
+    /* Neon tỏa sáng ra ngoài */
+    animation: combo-neon-pulse 3s infinite ease-in-out;
+}
+
+.combo-neon-glow::before {
+    content: '';
+    position: absolute;
+    z-index: -2;
+    left: -50%; top: -50%; width: 200%; height: 200%;
+    background-image: conic-gradient(transparent, #ff9800, transparent, #ffeb3b, transparent);
+    animation: rotate-border 4s linear infinite;
+}
+
+/* Lớp đệm trắng bên trong để giữ nội dung sạch sẽ */
+.single-neon-glow::after, .combo-neon-glow::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    left: 2px; top: 2px;
+    width: calc(100% - 4px);
+    height: calc(100% - 4px);
+    background: white;
+    border-radius: 10px;
+}
+
+/* --- ANIMATIONS --- */
+@keyframes rotate-border {
+    100% { transform: rotate(360deg); }
+}
+
+@keyframes single-neon-pulse {
+    0%, 100% { box-shadow: 0 0 5px rgba(76, 175, 80, 0.3); }
+    50% { box-shadow: 0 0 20px rgba(76, 175, 80, 0.6); }
+}
+
+@keyframes combo-neon-pulse {
+    0%, 100% { box-shadow: 0 0 5px rgba(255, 152, 0, 0.3); }
+    50% { box-shadow: 0 0 20px rgba(255, 152, 0, 0.6); }
+}
+/* Lớp dùng chung cho tất cả các ô nhập trong bộ lọc và form chi tiêu */
+.input-focus-effect {
+    transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1) !important; /* Hiệu ứng nổi mượt */
+    border: 1px solid #ffcdd2 !important;
+    outline: none !important;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.05) !important;
+}
+
+/* Hiệu ứng NỔI LÊN khi di chuột vào */
+.input-focus-effect:hover {
+    transform: translateY(-5px) !important; /* Nhích lên cao hơn để dễ thấy */
+    box-shadow: 0 10px 20px rgba(211, 47, 47, 0.15) !important; /* Đổ bóng đỏ nhạt */
+    border-color: #d32f2f !important; /* Viền đỏ đậm */
+    background-color: #fffdfd !important;
+    z-index: 10; /* Đảm bảo ô đang chọn nằm trên các ô khác */
+}
+
+/* Hiệu ứng cho các nút bấm (Lọc & Tất cả) */
+.btn-hover-effect {
+    transition: all 0.3s ease !important;
+    cursor: pointer !important;
+}
+.btn-hover-effect:hover {
+    transform: translateY(-3px) !important;
+    box-shadow: 0 5px 15px rgba(0,0,0,0.2) !important;
+    filter: brightness(1.1); /* Làm nút sáng lên nhẹ */
+}
+.btn-hover-effect:active {
+    transform: translateY(0) !important;
+}
+/* Hiệu ứng khi di chuột vào ô ngày */
+.input-focus-effect:hover {
+    transform: translateY(-4px) !important; /* Nổi hẳn lên trên */
+    box-shadow: 0 8px 15px rgba(211, 47, 47, 0.2) !important; /* Đổ bóng đậm hơn */
+    border-color: #d32f2f !important; /* Viền đỏ đậm */
+    background-color: #fffdfd;
+}
+
+/* Hiệu ứng khi đang gõ/chọn */
+.input-focus-effect:focus {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 10px rgba(211, 47, 47, 0.3) !important;
+    background-color: #ffffff;
+}
+
+/* Hiệu ứng cho ô nhập ngày */
+.input-date-custom {
+    flex: 1;
+    padding: 8px;
+    border: 1px solid #ffcdd2; /* Viền hồng nhạt */
+    border-radius: 6px;
+    font-size: 13px;
+    background: #fff;
+    transition: all 0.3s ease; /* Hiệu ứng chuyển động mượt */
+    outline: none;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.05); /* Nổi nhẹ mặc định */
+}
+
+/* Khi di chuột vào ô ngày */
+.input-date-custom:hover {
+    transform: translateY(-2px); /* Nhích lên trên */
+    box-shadow: 0 5px 15px rgba(211, 47, 47, 0.15); /* Nổi mạnh hơn */
+    border-color: #d32f2f; /* Đổi viền sang đỏ đậm */
+}
+
+/* Khi đang chọn (Focus) vào ô ngày */
+.input-date-custom:focus {
+    border-color: #d32f2f;
+    background: #fffdfd;
+    box-shadow: 0 5px 15px rgba(211, 47, 47, 0.2);
+}
+ /* Khung bao ngoài bộ lọc */
+    .filter-range-box {
+        background: #ffffff;
+        padding: 12px;
+        border-radius: 10px;
+        border: 1px solid #ffcdd2; /* Màu hồng nhạt theo tông Phở Túy */
+        margin-bottom: 12px;
+        box-shadow: 0 2px 5px rgba(0,0,0,0.05);
+    }
+
+    /* Định dạng ô Input Date */
+    .filter-input-date {
+        flex: 1;
+        padding: 8px;
+        border: 1px solid #ddd;
+        border-radius: 6px;
+        font-size: 13px;
+        transition: all 0.3s ease;
+        outline: none;
+    }
+    .filter-input-date:focus {
+        border-color: #2e7d32;
+        box-shadow: 0 0 5px rgba(46, 125, 50, 0.2);
+    }
+
+    /* Nút Lọc (Màu xanh lá) */
+    .btn-filter-submit {
+        flex: 2;
+        background: #2e7d32;
+        color: white;
+        border: none;
+        padding: 10px;
+        border-radius: 6px;
+        font-weight: bold;
+        cursor: pointer;
+        transition: all 0.3s ease;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+    }
+    .btn-filter-submit:hover {
+        background: #1b5e20;
+        transform: translateY(-1px);
+        box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+    }
+    .btn-filter-submit:active {
+        transform: translateY(0);
+    }
+
+    /* Nút Tất cả (Màu xám) */
+    .btn-filter-reset {
+        flex: 1;
+        background: #757575;
+        color: white;
+        border: none;
+        padding: 10px;
+        border-radius: 6px;
+        cursor: pointer;
+        transition: all 0.3s ease;
+    }
+    .btn-filter-reset:hover {
+        background: #616161;
+    }
+/* Làm thanh cuộn mỏng và đẹp hơn */
+.expense-scroll-container::-webkit-scrollbar {
+    width: 4px; /* Chỉ mỏng 4px */
+    height: 0px; /* Ẩn thanh cuộn ngang để không bị mảng đen */
+}
+
+.expense-scroll-container::-webkit-scrollbar-track {
+    background: transparent; 
+}
+
+.expense-scroll-container::-webkit-scrollbar-thumb {
+    background: #d32f2f; /* Màu đỏ mỏng */
+    border-radius: 10px;
+}
+
+/* Xử lý mảng đen bị thừa ở dưới bảng */
+.expense-scroll-container {
+    max-height: 350px; 
+    overflow-y: auto; 
+    overflow-x: hidden; /* Chặn tuyệt đối cuộn ngang gây mảng đen */
+    border: 1px solid #eee; 
+    border-radius: 8px;
+    background: white; /* Đảm bảo nền trắng sạch sẽ */
+}
+
+/* Tùy chỉnh thanh cuộn cho bảng chi tiêu */
+.expense-scroll-container::-webkit-scrollbar {
+    width: 6px; /* Độ rộng thanh cuộn */
+}
+
+.expense-scroll-container::-webkit-scrollbar-track {
+    background: #f1f1f1; 
+    border-radius: 10px;
+}
+
+.expense-scroll-container::-webkit-scrollbar-thumb {
+    background: #000000; /* Màu đỏ thương hiệu */
+    border-radius: 10px;
+}
+
+.expense-scroll-container::-webkit-scrollbar-thumb:hover {
+    background: #0f0e0e; 
+}
+
+/* Giữ tiêu đề bảng luôn hiện khi cuộn */
+.expense-scroll-container thead th {
+    position: sticky;
+    top: 0;
+    box-shadow: 0 1px 0 #ddd; /* Tạo đường kẻ dưới tiêu đề khi cuộn */
+}
+
+/* Hiệu ứng cho nút Thêm Chi Phí */
+#tab-chi-tieu button[onclick="themChiTieu()"] {
+    transition: all 0.7s cubic-bezier(0.175, 0.885, 0.32, 1.275); /* Chuyển động nảy */
+    cursor: pointer;
+    position: relative;
+    outline: none;
+    border: none;
+}
+
+/* 1. Khi chỉ chuột vào (Hover) */
+#tab-chi-tieu button[onclick="themChiTieu()"]:hover {
+    background-color: #b71c1c !important; /* Đỏ đậm hơn */
+    transform: translateY(-3px); /* Nhấc nút lên cao */
+    box-shadow: 0 6px 15px rgba(211, 47, 47, 0.4); /* Đổ bóng sâu tạo độ nổi */
+    letter-spacing: 1px; /* Chữ giãn ra một chút */
+}
+
+/* 2. Khi nhấn chuột xuống (Click) */
+#tab-chi-tieu button[onclick="themChiTieu()"]:active {
+    transform: scale(0.92) translateY(0); /* Co nhỏ lại tạo cảm giác nhấn thật */
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
+    transition: 0.1s;
+}
+
+/* 3. Hiệu ứng quầng sáng chạy qua nút (Tùy chọn thêm cho sang trọng) */
+#tab-chi-tieu button[onclick="themChiTieu()"]::after {
+    content: '';
+    position: absolute;
+    top: 0; left: -100%;
+    width: 50%; height: 100%;
+    background: linear-gradient(to right, transparent, rgba(255,255,255,0.3), transparent);
+    transform: skewX(-25deg);
+    transition: 0.5s;
+}
+
+#tab-chi-tieu button[onclick="themChiTieu()"]:hover::after {
+    left: 150%;
+}
+
+/* Hiệu ứng cho các ô nhập liệu trong Tab Chi Tiêu */
+#tab-chi-tieu input {
+    transition: all 0.3s ease; /* Chuyển động mượt 0.3 giây */
+    border: 1px solid #ccc;
+    outline: none;
+}
+
+/* 1. Hiệu ứng khi chỉ chuột vào (Hover) */
+#tab-chi-tieu input:hover {
+    border-color: #d32f2f; /* Đổi viền sang đỏ nhạt */
+    background-color: #fff9f9; /* Nền trắng hồng nhẹ */
+    transform: translateY(-1px); /* Nhấc nhẹ lên 5px */
+    box-shadow: 0 2px 5px rgba(0,0,0,0.05); /* Đổ bóng cực nhẹ */
+}
+
+/* 2. Hiệu ứng khi đang gõ (Focus) */
+#tab-chi-tieu input:focus {
+    border-color: #d32f2f !important;
+    background-color: #ffffff !important;
+    box-shadow: 0 0 10px rgba(211, 47, 47, 0.2) !important; /* Quầng sáng đỏ quanh ô */
+    transform: translateY(-2px); /* Nhấc cao hơn chút để nổi bật */
+}
+
+/* 3. Hiệu ứng cho thanh Tổng Tiền (Màu đen) */
+#tab-chi-tieu div[style*="background:#333"] {
+    transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    cursor: pointer;
+}
+
+#tab-chi-tieu div[style*="background:#333"]:hover {
+    background: #000 !important; /* Đen đậm hơn */
+    transform: scale(1.02); /* Phóng to nhẹ 2% */
+    box-shadow: 0 4px 15px rgba(0,0,0,0.3); /* Bóng đổ sâu tạo độ nổi */
+}
+
+/* Hiệu ứng số tiền nhấp nháy nhẹ khi Hover */
+#tab-chi-tieu div[style*="background:#333"]:hover #tong-chi-thang {
+    color: #fff !important; /* Đổi từ vàng sang trắng để nổi bật */
+    text-shadow: 0 0 10px #ffeb3b; /* Tạo ánh sáng vàng bao quanh số tiền */
+}
+
+/* Hiệu ứng nổi bật cho dòng trong bảng chi tiêu */
+#ds-chi-tieu-body tr {
+    transition: all 0.2s ease-out; /* Chuyển động mượt mà */
+    position: relative;
+    background-color: #fff;
+}
+
+#ds-chi-tieu-body tr:hover {
+    background-color: #ffffff !important;
+    /* Tạo bóng đổ để trông như đang nổi lên */
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15); 
+    /* Phóng to nhẹ 2% */
+    transform: scale(1.02); 
+    /* Đảm bảo dòng đang chọn nằm đè lên các đường kẻ bảng */
+    z-index: 10;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+/* Làm cho các ô bên trong không bị vỡ khi dòng nổi lên */
+#ds-chi-tieu-body td {
+    border-bottom: 1px solid #f0f0f0;
+}
+
+#ds-chi-tieu-body tr:hover td {
+    border-bottom: 1px solid transparent; /* Ẩn đường kẻ khi đang nổi */
+}
+/* Màu sắc nhẹ cho các loại hàng hóa khác nhau */
+.tag-dv { padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: bold; text-transform: uppercase; }
+.tag-kg { background: #e3f2fd; color: #1976d2; } /* Màu xanh cho Kg */
+.tag-cai { background: #fff3e0; color: #ef6c00; } /* Màu cam cho Cái */
+.tag-qua { background: #f3e5f5; color: #7b1fa2; } /* Màu tím cho Quả */
+
+.pulse-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 1; /* Nằm dưới chữ (z-index: 2) */
+    pointer-events: none; /* Không làm kẹt chuột khi bấm chọn bàn */
+}
+
+/* --- KHUNG CHỨA CẢNH BÁO (Cái máng để chữ chạy bên trong) --- */
+.stock-alert-container {
+    overflow: hidden;           /* ✂️ Cắt bỏ phần chữ thừa khi chạy ra ngoài khung */
+    white-space: nowrap;        /* ↔️ Ép chữ luôn nằm trên 1 hàng, không cho xuống dòng */
+    background: #fff5f5;        /* 🌸 Màu nền hồng nhạt (tông cảnh báo nhẹ) */
+    border-top: 1px dashed #ffcdd2; /* 📏 Đường kẻ đứt quãng ngăn cách phía trên */
+    margin-top: 8px;            /* ↕️ Khoảng cách phía trên so với bảng số lượng */
+    padding: 4px 0;             /* ↕️ Khoảng cách đệm trên dưới cho chữ thoáng hơn */
+    display: none;              /* 🚫 Mặc định ẩn đi (chỉ hiện khi có món sắp hết) */
+}
+
+/* --- NỘI DUNG CHỮ CHẠY (Dòng thông báo chi tiết) --- */
+.stock-alert-text {
+    display: inline-block;      /* 📦 Biến chữ thành khối để có thể di chuyển (Animation) */
+    padding-left: 100%;         /* 🚩 Điểm bắt đầu: Đẩy toàn bộ chữ ra khỏi mép phải khung */
+    
+    /* 🏃 Hiệu ứng chạy qua 1 lần rồi dừng (forwards) */
+    animation: stock-marquee 10s linear 1 forwards; 
+    /* 10s: Tốc độ (giây), linear: Chạy đều, 1: Chạy 1 lần, forwards: Dừng ở điểm cuối */
+
+    color: #d32f2f;             /* 🔴 Màu đỏ cảnh báo (đậm nét) */
+    font-size: 11px;            /* 🔍 Kích thước chữ nhỏ, mảnh, tinh tế */
+    font-weight: bold;          /* 🖋️ Làm đậm nét chữ để dễ đọc khi đang trượt */
+}
+
+/* --- QUY TẮC CHUYỂN ĐỘNG (Định nghĩa hướng trượt) --- */
+@keyframes stock-marquee {
+    0% { transform: translateX(0); }      /* 🏁 Trạng thái đầu: Nằm bên phải khung */
+    100% { transform: translateX(-100%); } /* 🏁 Trạng thái cuối: Trượt hết sang trái và biến mất */
+}
+
+/* --- HIỆU ỨNG NHÁY SỐ (Dành cho con số lượng khi kho đỏ) --- */
+.is-warning {
+    /* 🕒 Nháy liên tục (infinite) mỗi 0.8 giây */
+    animation: blink-red 0.8s infinite;
+}
+
+/* --- LOGIC CỦA VIỆC NHÁY (Thay đổi độ rõ nét) --- */
+@keyframes blink-red {
+    50% { opacity: 0.3; } /* 🌫️ Tại thời điểm giữa (0.4s), chữ mờ đi 70% */
+}
+
+
+/* Nút X ở GÓC PHẢI */
+.close-modal-x {
+    position: absolute;    /* Định vị tuyệt đối trong khung modal-content */
+    top: 12px;             /* Cách mép trên */
+    right: 15px;           /* ĐỔI TỪ LEFT SANG RIGHT để sang góc phải */
+
+    /* Các thuộc tính làm nút mảnh và tròn */
+     background: #fcfcfc;    /* Màu nền của nút (trắng xám nhẹ, gần như trắng) */
+    border: none;           /* Loại bỏ đường viền mặc định của trình duyệt */
+    width: 26px;            /* Chiều rộng của nút */
+    height: 26px;           /* Chiều cao của nút (bằng chiều rộng để tạo hình vuông) */
+    border-radius: 50%;     /* Bo góc 50% biến hình vuông thành hình tròn hoàn hảo */
+    
+    /* Căn giữa dấu X vào chính giữa nút tròn */
+    display: flex;          /* Kích hoạt chế độ hộp linh hoạt (Flexbox) */
+    align-items: center;    /* Căn giữa dấu X theo chiều dọc */
+    justify-content: center;/* Căn giữa dấu X theo chiều ngang */
+    
+    cursor: pointer;        /* Biến con trỏ chuột thành hình bàn tay khi di vào (báo hiệu bấm được) */
+    font-size: 25px;        /* Kích thước của dấu X (to nhỏ tùy chỉnh ở đây) */
+    color: #999;            /* Màu sắc của dấu X (màu xám nhạt cho cảm giác mảnh dẻ) */
+    
+    transition: 0.2s;       /* Tạo hiệu ứng chuyển động mượt mà (0.2 giây) khi đổi màu hoặc phóng to */
+    line-height: 1;         /* Khoảng cách dòng bằng 1 để dấu X không bị lệch lên hoặc xuống */
+}
+
+.close-modal-x:hover {
+    background: #d32f2f;   /* Đổi nền đỏ khi di chuột vào */
+    color: Black;          /* Chữ X trắng cho nổi bật */
+}
+
+/* Khung chứa địa chỉ chạy */
+.address-marquee-header {
+    overflow: hidden;    /* 🛑 Cắt bỏ phần chữ dư thừa bên ngoài khung */
+    white-space: nowrap; /* 🚫 Không cho chữ tự động xuống dòng */
+    width: 100%;         /* 📏 Chiều rộng tối đa theo khung tên quán */
+    margin-top: -2px;    /* ⬆️ Đẩy dòng chữ sát lên phía trên (tên quán) */
+}
+
+/* Chữ chạy: Nét vừa, màu đen rõ */
+.address-marquee-header span {
+    display: inline-block;   /* 📦 Chuyển thành khối để có thể di chuyển (Animation) */
+    padding-left: 100%;      /* ➡️ Đẩy chữ bắt đầu từ ngoài cùng bên phải */
+    animation: marquee-header 15s linear infinite; /* 🕒 Chạy trong 15 giây, tốc độ đều, lặp vô tận */
+    color: #0d0d0d;          /* 🖤 Màu đen gần như tuyệt đối (rất rõ nét) */
+    font-size: 12px;         /* 🔍 Kích cỡ chữ (hơi to hơn mô tả món một chút) */
+    font-weight: 500;        /* 🖋️ Độ đậm trung bình (Medium) - Nét rõ hơn Trứng Chần */
+    font-family: sans-serif; /* 🔡 Kiểu chữ không chân hiện đại, dễ đọc */
+}
+@keyframes marquee-header {
+    0% { transform: translateX(0); }
+    100% { transform: translateX(-100%); }
+}
+
+/* Vùng chứa chữ chạy trong từng món ăn */
+.scroll-container {
+    overflow: hidden;    /* ✂️ Ẩn chữ khi nó chạy ra ngoài vùng hiển thị của món */
+    white-space: nowrap; /* ↔️ Ép tất cả chữ nằm trên một hàng ngang */
+    width: 100%;         /* 📐 Khớp với chiều rộng của cột thông tin món */
+    margin: 2px 0;       /* ↕️ Tạo khoảng cách trên dưới (2px) cho thoáng dòng */
+}
+
+/* Nội dung chữ chạy: Siêu mảnh và nhỏ */
+.scroll-text {
+    display: inline-block;
+    padding-left: 100%;      /* 🏁 Điểm xuất phát của chữ là từ bên phải màn hình */
+    animation: marquee 15s linear infinite; /* 🏃 Chạy liên tục trôi chảy */
+    /* Ghi chú: Bạn chưa đóng ngoặc nhọn } cho phần này trong câu hỏi */
+ 
+    /* CẤU HÌNH NÉT CHỮ MẢNH */
+    color: #0f0f0f !important;       /* Màu xám nhạt hơn để tạo cảm giác mảnh */
+    font-size: 10.5px !important; /* Nhỏ hơn 11px một chút */
+    font-weight: 300 !important;  /* Ép nét siêu mảnh (Light) */
+    letter-spacing: -0.2px;       /* Co khoảng cách chữ lại cho thanh thoát */
+    font-family: sans-serif;      /* Dùng font không chân để nét mảnh đều */
+}
+
+@keyframes marquee {
+    0% { transform: translateX(0); }
+    100% { transform: translateX(-100%); }
+}
+/* Hiệu ứng nền vàng cho giá tiền */
+.price-highlight {
+    background: #ffeb3b;  /* 🟡 Màu nền vàng chanh (rực rỡ) */
+    color: #d32fPay;       /* 🔴 Màu chữ đỏ đô (tương phản mạnh với nền) */
+    padding: 2px 10px;    /* ↕️ Khoảng cách: 2px trên dưới, 10px trái phải */
+    border-radius: 15px;  /* 💊 Bo tròn tối đa tạo hình viên thuốc (Pill) */
+    display: inline-block;/* 📦 Thu nhỏ khung vừa khít với nội dung chữ */
+    font-weight: bold;    /* 🖋️ Làm đậm chữ giá tiền */
+    box-shadow: 0 2px 4px rgba(0,0,0,0.1); /* 🌓 Đổ bóng nhẹ phía dưới tạo độ nổi */
+    animation: pulse-gold 2s infinite;      /* 🕒 Chạy hiệu ứng 'pulse-gold' mỗi 2 giây, lặp vô hạn */}
+
+/* Logic của hiệu ứng nhịp đập */
+@keyframes pulse-gold {
+    0% { 
+        transform: scale(1);               /* 🏁 Trạng thái ban đầu: Kích thước thật */
+        box-shadow: 0 0 0px rgba(255, 235, 59, 0.7); /* Không phát sáng */
+    }
+    50% { 
+        transform: scale(1.05);             /* 📈 Phóng to nhẹ 5% */
+        box-shadow: 0 0 10px rgba(255, 235, 59, 0.5); /* ✨ Phát sáng hào quang vàng xung quanh */
+    }
+    100% { 
+        transform: scale(1);               /* 🔙 Thu nhỏ về lại trạng thái cũ */
+        box-shadow: 0 0 0px rgba(255, 235, 59, 0.7); /* Tắt phát sáng */
+    }
+}
+
+.glass-card {
+    background: rgba(255, 255, 255, 0.2);	
+    backdrop-filter: blur(10px); /* Làm mờ hậu cảnh */
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    border-radius: 15px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
+}
+
+/* 1. Hiệu ứng rơi từ trên xuống (Chạy 1 lần khi render) */
+/* Hiệu ứng rơi (Chạy 1 lần khi render) */
+@keyframes fallDown {
+    from { transform: translateY(-15px); opacity: 0; }
+    to { transform: translateY(0); opacity: 1; }
+}
+.number-fall {
+    display: inline-block;
+    animation: fallDown 0.4s ease-out forwards;
+}
+
+/* Khung chứa các hạt bụi */
+.particle {
+    position: fixed;
+    top: 0; left: 0;
+    width: 6px;
+    height: 6px;
+    background-color: #2196f3; /* Màu xanh của nút + */
+    border-radius: 50%;
+    pointer-events: none; /* Không cản trở cú click tiếp theo */
+    z-index: 9999;
+    transition: all 0.6s ease-out;
+}
+
+/* Hiệu ứng nổ hạt bụi */
+@keyframes explode {
+    to {
+        transform: translate(var(--x), var(--y)) scale(0);
+        opacity: 0;
+    }
+}
+
+/* Hiệu ứng nhấp nháy cảnh báo (Chạy liên tục) */
+@keyframes warningBlink {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.6; transform: scale(1.1); }
+}
+.is-warning {
+    animation: warningBlink 1s infinite ease-in-out;
+    color: #ffeb3b !important; /* Chữ vàng trên nền đỏ */
+    display: inline-block;
+}
+
+/* 1. Hiệu ứng mặc định (Trạng thái tĩnh) */
+.btn-plus-stock {
+    /* 💫 Chuyển động đàn hồi: Giúp nút co giãn mượt mà như lò xo khi rê chuột vào/ra */
+    transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275); 
+    
+    cursor: pointer;        /* 👆 Biến chuột thành hình bàn tay chỉ vào nút */
+    display: inline-flex;   /* 📦 Chế độ hộp để căn chỉnh dấu + vào giữa nút */
+    align-items: center;    /* ↕️ Căn dấu + chính giữa theo chiều dọc */
+    justify-content: center;/* ↔️ Căn dấu + chính giữa theo chiều ngang */
+}
+
+/* 2. Hiệu ứng khi RÊ CHUỘT VÀO (Hover) */
+.btn-plus-stock:hover {
+    /* 🔄 Phóng to 5% và xoay dấu + đi 360 độ (Tạo hiệu ứng xoay rất bắt mắt) */
+    transform: scale(1.05) rotate(360deg); 
+    
+    /* 🟢 Đổi nền sang màu xanh lá sáng (Dùng !important để đè màu mặc định) */
+    background-color: #21f367 !important; 
+    
+    /* ✨ Tạo hào quang phát sáng màu xanh dương xung quanh nút (độ lan tỏa 15px) */
+    box-shadow: 0 0 15px rgba(33, 150, 243, 0.5); 
+    
+    /* 💡 Tăng độ sáng tổng thể của nút lên 10% */
+    filter: brightness(1.1);
+}
+
+/* Hiệu ứng khi NHẤN (Click) */
+.btn-plus-stock:active {
+    transform: scale(0.9); /* Thu nhỏ lại một chút khi bấm */
+}
+
+
+/* 1. Trạng thái mặc định của các Ô nhập liệu */
+#auth-user, #auth-pass {
+    /* 🕒 Chuyển động mượt mà trong 0.3 giây cho tất cả thay đổi */
+    transition: all 0.3s ease; 
+    
+    border: 1px solid #ddd;     /* 🖌️ Viền màu xám nhạt mặc định */
+    border-radius: 5px;         /* 🌙 Bo góc nhẹ cho ô nhập liệu */
+    outline: none;              /* 🚫 Xóa bỏ đường viền xanh mặc định của trình duyệt */
+}
+
+/* 2. Hiệu ứng khi RÊ CHUỘT QUA (Hover) */
+#auth-user:hover, #auth-pass:hover {
+    /* ⬆️ Nâng nhẹ ô nhập liệu lên 2px tạo cảm giác nổi */
+    transform: translateY(-2px); 
+    
+    border-color: #d32f2f;      /* 🔴 Đổi màu viền sang đỏ đặc trưng của quán */
+    
+    /* 🌓 Đổ bóng mờ phía dưới để tạo chiều sâu */
+    box-shadow: 0 4px 10px rgba(0,0,0,0.1); 
+}
+
+/* 3. Hiệu ứng khi ĐANG GÕ CHỮ (Focus) */
+#auth-user:focus, #auth-pass:focus {
+    /* 🚀 Nâng cao hơn 1px nữa (tổng 3px) để nhấn mạnh ô đang được chọn */
+    transform: translateY(-3px); 
+    
+    border-color: #d32f2f;      /* Giữ màu viền đỏ */
+    
+    /* ✨ Phát sáng hào quang màu đỏ nhạt (độ lan tỏa 15px) xung quanh ô */
+    box-shadow: 0 6px 15px rgba(211, 47, 47, 0.2); 
+    
+    background-color: #fff;     /* ⚪ Giữ nền trắng tinh khiết để dễ đọc chữ */
+}
+
+
+
+/* Trạng thái mặc định của các Link liên hệ */
+.contact-link {
+    display: inline-block; /* 📦 Bắt buộc có để kích hoạt được hiệu ứng di chuyển (transform) */
+    /* 💫 Chuyển động đàn hồi: Giúp link co giãn mượt mà như lò xo khi rê chuột */
+    transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    text-decoration: none; /* 🚫 Bỏ gạch chân mặc định của liên kết */
+    padding: 2px 5px;      /* ↔️ Tạo khoảng trống nhỏ xung quanh chữ */
+    border-radius: 4px;    /* 🌙 Bo góc nhẹ */
+}
+/* Hiệu ứng khi RÊ CHUỘT VÀO (Hover) */
+.contact-link:hover {
+    /* 🚀 Bay lên cao 5px và phóng to thêm 10% để gây chú ý */
+    transform: translateY(-5px) scale(1.1); 
+    filter: brightness(1.2);    /* 💡 Làm màu sắc icon/chữ tươi sáng hơn 20% */
+    text-shadow: 0 4px 8px rgba(0,0,0,0.1); /* 🌓 Đổ bóng chữ để tạo độ nổi khối */
+}
+
+/* Hiệu ứng khi BẤM VÀO (Active) */
+.contact-link:active {
+    transform: translateY(0) scale(1); /* ⏬ Trở về vị trí cũ ngay lập tức khi ấn xuống */
+}
+
+
+/* Thiết lập chung cho các nút bấm */
+#auth-btn, .view-as-guest-btn {
+    /* 🕒 Chuyển động mượt mà theo chuẩn thiết kế hiện đại */
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); 
+    box-shadow: 0 2px 5px rgba(0,0,0,0.1); /* 🌑 Đổ bóng nhẹ mặc định */
+}
+
+/* Hiệu ứng Nút ĐĂNG NHẬP (Màu Đỏ) */
+#auth-btn:hover {
+    background: #b71c1c !important; /* 🔴 Chuyển sang màu đỏ đậm hơn */
+    transform: translateY(-2px);    /* ⬆️ Nhích nhẹ lên trên tạo cảm giác nút nổi */
+    /* ✨ Phát sáng hào quang đỏ rực rỡ xung quanh nút */
+    box-shadow: 0 5px 15px rgba(211, 47, 47, 0.4); 
+}
+
+/* Hiệu ứng Nút XEM TRANG CHỦ (Màu Xám xanh) */
+.view-as-guest-btn:hover {
+    background: #546e7a !important; /* 🔘 Chuyển sang màu xám đậm hơn */
+    transform: translateY(-2px);    /* ⬆️ Nhích nhẹ lên trên */
+    /* ✨ Phát sáng hào quang màu xám xanh nhẹ */
+    box-shadow: 0 5px 15px rgba(120, 144, 156, 0.4); 
+}
+
+/* Hiệu ứng khi ẤN NÚT (Click) */
+#auth-btn:active, .view-as-guest-btn:active {
+    transform: translateY(0);       /* ⏬ Đẩy nút xuống vị trí cũ (giống như đang nhấn nút thật) */
+    box-shadow: 0 2px 4px rgba(0,0,0,0.2); /* Thu nhỏ bóng đổ lại */
+}
+
+/* ⚡️ Hiệu ứng rung lắc: Thường dùng khi sai mật khẩu */
+@keyframes shake {
+    0%, 100% { transform: translateX(0); } /* Trạng thái đứng yên */
+    25% { transform: translateX(-10px); }  /* Giật sang trái 10px */
+    50% { transform: translateX(10px); }   /* Giật sang phải 10px */
+    75% { transform: translateX(-10px); }  /* Giật sang trái lần nữa */
+}
+
+.shake-effect {
+    animation: shake 0.4s ease-in-out; /* Chạy rung trong 0.4 giây rồi dừng */
+}
+
+/* ✨ Hiệu ứng hiện hình mượt mà cho khung đăng nhập */
+#login-overlay > div {
+    /* Chuyển động theo đường cong chuẩn, tạo cảm giác 'đầm' và xịn */
+    transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* ⬆️ Hiệu ứng trượt lên khi đóng: Biến mất dần và bay lên trên */
+.fade-out-up {
+    opacity: 0;                             /* Làm mờ hoàn toàn */
+    transform: translateY(-50px) !important; /* Đẩy vọt lên trên 50px */
+}
+
+
+
+/* Hiệu ứng hiện hình mượt mà cho khung đăng nhập */
+#login-overlay > div {
+    transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* Hiệu ứng trượt lên khi đóng */
+.fade-out-up {
+    opacity: 0;
+    transform: translateY(-50px) !important;
+}
+/* 🔒 Khóa quyền hạn: Không cho click và làm nhạt màu */
+.guest-lock, .readonly-mode {
+    pointer-events: none !important; /* 🚫 Vô hiệu hóa hoàn toàn mọi cú click chuột */
+    cursor: not-allowed !important;  /* 📵 Hiện biểu tượng vòng tròn cấm khi rà chuột */
+    filter: grayscale(30%);          /* 🌫️ Làm nhạt màu 30% để báo hiệu đang bị khóa */
+    opacity: 0.8;                    /* 😶 Làm mờ nhẹ */
+}
+.readonly-mode {
+    pointer-events: none; /* Khóa mọi cú click chuột */
+    opacity: 0.8;         /* Làm mờ nhẹ để khách biết là chỉ xem */
+    filter: grayscale(30%); /* Làm nhạt màu đi một chút */
+    cursor: not-allowed;  /* Hiện biểu tượng cấm khi rà chuột */
+}
+
+
+/* 🎨 Làm đẹp thanh cuộn (Chỉ chạy trên Chrome/Safari/Edge) */
+.history-scroll-container::-webkit-scrollbar {
+    width: 6px; /* Độ rộng thanh cuộn (nhỏ gọn) */
+}
+.history-scroll-container::-webkit-scrollbar-track {
+    background: #f1f1f1; /* Màu nền của đường ray thanh cuộn */
+}
+.history-scroll-container::-webkit-scrollbar-thumb {
+    background: #ccc;     /* Màu của cục kéo (mặc định xám nhạt) */
+    border-radius: 10px;  /* Bo tròn cục kéo */
+}
+.history-scroll-container::-webkit-scrollbar-thumb:hover {
+    background: #999;     /* Đậm hơn khi di chuột vào để dễ thấy */
+}
+
+/* 📊 Bảng lịch sử: Giúp các cột không bị nhảy độ rộng */
+.history-table {
+    width: 100%;
+    table-layout: fixed;   /* 📏 Rất quan trọng: Cố định cột, không cho nội dung dài làm xô lệch bảng */
+    border-collapse: collapse; /* Xóa khoảng trắng giữa các đường viền ô */
+}
+
+.history-table td {
+    border-bottom: 1px solid #eee; /* 📏 Gạch chân nhẹ dưới mỗi dòng để phân tách dữ liệu */
+    vertical-align: middle;        /* ↕️ Căn giữa nội dung theo chiều dọc (giúp tên món và giá tiền thẳng hàng) */
+    word-wrap: break-word;         /* ↩️ Tự động xuống dòng nếu tên món quá dài, không làm vỡ chiều rộng của bảng */
+}
+
+/* Trạng thái khi rê chuột vào nút Trăng/Sao */
+#dark-mode-toggle:hover {
+    transform: translateY(-2px);           /* ⬆️ Nổi nhẹ lên trên tạo cảm giác nút bấm xịn */
+    box-shadow: 0 4px 8px rgba(0,0,0,0.15);/* 🌓 Đổ bóng mờ rõ hơn một chút */
+    filter: brightness(1.1);               /* 💡 Làm nút sáng bừng lên 10% */
+}
+
+/* Trạng thái khi đang ấn giữ chuột */
+#dark-mode-toggle:active {
+    transform: translateY(0);              /* ⏬ Đẩy nút về vị trí cũ (tạo cảm giác nhấn xuống thực tế) */
+}
+
+/* ☀️ Màu mặc định (Chế độ Sáng - Light Mode) */
+:root {
+    --bg-main: #f4f7f6;      /* Nền chính (xám xanh rất nhạt) */
+    --bg-card: #ffffff;      /* Nền của các ô/khung (trắng tinh) */
+    --text-color: #333333;   /* Màu chữ chính (đen xám dễ đọc) */
+    --border-color: #eeeeee; /* Màu các đường viền/gạch kẻ */
+    --input-bg: #ffffff;     /* Nền của các ô nhập liệu */
+}
+
+/* 🌙 Màu khi chuyển sang Chế độ tối (Dark Mode) */
+[data-theme="dark"] {
+    --bg-main: #121212;      /* Nền đen sâu (tiết kiệm pin cho điện thoại) */
+    --bg-card: #1e1e1e;      /* Khung màu xám đậm để phân biệt với nền */
+    --text-color: #e0e0e0;   /* Chữ trắng xám (dịu mắt, không bị chói ban đêm) */
+    --border-color: #333333; /* Viền tối hơn */
+    --input-bg: #2d2d2d;     /* Ô nhập liệu màu tối để hòa hợp */
+}
+
+/* 🎨 Áp dụng biến vào giao diện */
+body {
+    background-color: var(--bg-main); /* Sử dụng biến nền chính */
+    color: var(--text-color);         /* Sử dụng biến màu chữ */
+    transition: all 0.3s ease;        /* 🕒 Chuyển màu mượt mà trong 0.3s (không bị giật khựng) */
+}
+
+
+/* Áp dụng biến màu cho các thành phần chính */
+.left-panel, .menu-container, .order-detail, .history-section, .modal-content {
+    background-color: var(--bg-card) !important; /* ⬜️ Đổi nền trắng sang xám đậm trong Dark Mode */
+    border-color: var(--border-color) !important; /* 📏 Đổi màu viền cho hòa hợp */
+    color: var(--text-color) !important;          /* 🖋️ Đổi màu chữ (Đen -> Trắng xám) */
+}
+
+/* Áp dụng cho các ô nhập liệu và danh sách chọn */
+input, select {
+    background-color: var(--input-bg) !important; /* ⌨️ Nền ô nhập liệu tối đi */
+    color: var(--text-color) !important;          /* 🖋️ Chữ gõ vào sẽ có màu sáng */
+    border-color: var(--border-color) !important; /* 🔲 Viền ô nhập liệu mờ đi */
+}
+
+/* Làm tươi màu các tiêu đề (H2, H3) khi ở Chế độ tối */
+[data-theme="dark"] h2, [data-theme="dark"] h3 {
+    /* 💡 Tăng độ sáng 20% giúp màu đỏ/xanh thương hiệu nổi bật trên nền đen */
+    filter: brightness(1.2); 
+}
+
+/* Khung chứa đồng hồ */
+#mini-clock {
+    transition: all 0.3s ease; /* 🕒 Chuyển động mượt mà khi di chuột vào */
+    cursor: default;           /* 🚫 Giữ con trỏ chuột bình thường (không phải bàn tay) */
+}
+
+/* Hiệu ứng khi rê chuột vào Đồng hồ */
+#mini-clock:hover {
+    transform: translateY(-3px);             /* ⬆️ Nhảy nhẹ lên trên 3px */
+    box-shadow: 0 5px 15px rgba(211, 47, 47, 0.15); /* ✨ Phát sáng đỏ nhạt phía dưới */
+    background: #fff;                        /* ⚪️ Hiện nền trắng rõ hơn khi hover */
+}
+
+/* ⚡️ Hiệu ứng nháy dấu hai chấm (:) - Giống đồng hồ treo tường thật */
+.clock-blink {
+    animation: clock-flash 1s infinite;      /* 🕒 Nháy 1 lần mỗi giây, lặp vô tận */
+    font-weight: bold;                       /* 🖋️ Làm đậm dấu hai chấm */
+    color: #d32f2f;                          /* 🔴 Dùng màu đỏ đặc trưng của quán */
+    margin: 0 2px;                           /* ↔️ Khoảng cách nhỏ với các con số */
+}
+
+/* Logic của việc nháy: Mờ đi rồi hiện lại */
+@keyframes clock-flash {
+    0% { opacity: 1; }      /* 🏁 Hiện rõ */
+    50% { opacity: 0.3; }   /* 🌫️ Mờ đi 70% */
+    100% { opacity: 1; }    /* 🔙 Hiện rõ trở lại */
+}
+
+
+/* ⌨️ Trạng thái mặc định của các ô Input */
+#tab-hoi-vien input {
+    /* Chuyển động đàn hồi mượt mà theo chuẩn thiết kế hiện đại */
+    transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1); 
+}
+
+/* ✨ Hiệu ứng khi RÊ CHUỘT QUA (Hover) */
+#tab-hoi-vien input:hover, #tab-hoi-vien .date-container:hover {
+    border-color: #2e7d32 !important; /* 🟢 Đổi viền sang xanh lá đậm */
+    background-color: #f1f8e9;       /* 🍃 Nền xanh lá cực nhạt cho dịu mắt */
+    transform: translateY(-3px);      /* ⬆️ Nhảy nhẹ lên 3px tạo cảm giác nổi 3D */
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1); /* 🌓 Đổ bóng mờ phía dưới */
+}
+
+/* 🖋️ Hiệu ứng khi ĐANG GÕ CHỮ (Focus) */
+#tab-hoi-vien input:focus {
+    border-color: #2e7d32 !important;
+    background-color: #fff;           /* ⚪️ Trả về nền trắng để nhìn chữ cho rõ */
+    /* ✨ Phát sáng hào quang xanh nhạt xung quanh ô */
+    box-shadow: 0 0 8px rgba(46, 125, 50, 0.2);
+    /* 🚀 Giữ nguyên độ cao và nở to nhẹ 2% để nhấn mạnh */
+    transform: scale(1.02) translateY(-3px); 
+    outline: none;                    /* 🚫 Bỏ viền xanh mặc định của trình duyệt */
+}
+/* ➕ Khi rê chuột vào nút Lưu/Thêm */
+#btn-save-hv:hover {
+    background-color: #1b5e20 !important; /* 🌲 Chuyển sang màu xanh rừng đậm */
+    transform: translateY(-5px);          /* 🚀 Nhảy cao hơn (5px) để cực kỳ nổi bật */
+    /* ✨ Đổ bóng rộng và màu xanh đậm theo tông nút */
+    box-shadow: 0 8px 20px rgba(46, 125, 50, 0.4);
+}
+
+/* 👇 Khi ấn xuống (Click) */
+#btn-save-hv:active {
+    transform: translateY(0) scale(0.95); /* ⏬ Lún xuống và thu nhỏ lại một chút */
+}
+#ds-hoi-vien-body tr:hover {
+    background-color: #f1f8e9 !important; /* Màu xanh lá cực nhạt */
+    transform: scale(1.01);
+    box-shadow: 0 2px 5px rgba(0,0,0,0.05);
+}
+
+/* Hiệu ứng cho nút Sửa/Xóa nhỏ */
+#ds-hoi-vien-body button {
+    transition: all 0.2s;
+}
+
+#ds-hoi-vien-body button:hover {
+    filter: brightness(1.2);
+    transform: scale(1.1);
+}
+Hãy thận trọng khi sử dụng mã.
+
+2. Cập nhật lại HTML phần Form (Để nhận hiệu ứng tốt nhất)
+Hãy đảm bảo phần Form nhập của bạn không dùng style trực tiếp quá nhiều để CSS ở trên có tác dụng. Bạn có thể dùng đoạn này:
+html
+<div style="background: #f9f9f9; padding: 12px; border-radius: 8px; border: 1px solid #eee; margin-bottom: 15px;">
+    <div style="display: flex; flex-direction: column; gap: 8px;">
+        <input type="text" id="hv-ten" placeholder="Tên khách hàng">
+        <input type="tel" id="hv-sdt" placeholder="Số điện thoại">
+        <input type="date" id="hv-ngaysinh">
+        <input type="text" id="hv-sothich" placeholder="Sở thích...">
+    </div>
+    <button onclick="themHoiVien()" style="width: 100%; margin-top: 12px; padding: 12px; background: #2e7d32; color: white; border: none; border-radius: 6px; font-weight: bold; cursor: pointer;">
+        + THÊM HỘI VIÊN
+    </button>
+</div>
+/* Hiệu ứng số rơi từ trên xuống khi GIẢM */
+@keyframes countDown {
+    from { 
+        transform: translateY(-10px); 
+        opacity: 0; 
+        color: #ff5252; /* Hiện màu đỏ nhẹ khi đang rơi */
+    }
+    to { 
+        transform: translateY(0); 
+        opacity: 1; 
+        color: #fff; 
+    }
+}
+
+.number-down {
+    display: inline-block;
+    animation: countDown 0.4s ease-out;
+    font-weight: bold;
+}
+
+@keyframes text-flash-green {
+    0% { opacity: 1; color: #fff; }
+    50% { opacity: 0.3; color: #fff; } /* Mờ đi rồi sáng lại */
+    100% { opacity: 1; color: #fff; }
+}
+.blink-red { 
+    animation: text-flash-red 2s infinite; 
+    display: inline-block; 
+    font-weight: 900; 
+}
+#stock-counter-section:hover {
+    transform: translateY(-3px); /* Bay nhẹ lên khi chỉ chuột vào */
+    box-shadow: 0 5px 15px rgba(255, 213, 79, 0.4);
+    border-style: solid; /* Đổi từ dashed sang solid cho chắc chắn */
+}
+
+/* 2. Hiệu ứng cho từng dòng món ăn */
+.stock-item-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px 5px;
+    border-bottom: 1px solid #fff3e0;
+    transition: 0.2s;
+}
+
+.stock-item-row:hover {
+    background: #fffde7;
+    border-radius: 8px;
+}
+
+/* 3. Hiệu ứng cho con số 100/100 (Cục màu xanh/đỏ) */
+.stock-badge {
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-size: 13px;
+    font-weight: bold;
+    color: white;
+    box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+    transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+/* Hiệu ứng nhấp nháy khi còn dưới 10 suất */
+@keyframes warning-blink {
+    0% { background-color: #d32f2f; transform: scale(1); box-shadow: 0 0 0px rgba(211, 47, 47, 0); }
+    50% { background-color: #ff5252; transform: scale(1.1); box-shadow: 0 0 15px rgba(211, 47, 47, 0.6); }
+    100% { background-color: #d32f2f; transform: scale(1); box-shadow: 0 0 0px rgba(211, 47, 47, 0); }
+}
+
+.stock-danger {
+    animation: warning-blink 1s infinite; /* Nháy đỏ rực rỡ */
+}
+/* Container chính của Lịch sử */
+.history-section {
+    background: #fff;
+    padding: 20px;
+    border-radius: 12px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+    margin-top: 20px;
+}
+
+/* Định dạng bảng */
+.history-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 15px;
+    border: 1px solid #eee;
+}
+
+.history-table th {
+    background-color: #f8f9fa;
+    color: #333;
+    font-weight: bold;
+    padding: 12px;
+    text-align: left;
+    border-bottom: 2px solid #dee2e6;
+}
+
+.history-table td {
+    padding: 12px;
+    border-bottom: 1px solid #eee;
+    font-size: 14px;
+}
+
+/* Hiệu ứng hover cho từng dòng lịch sử (trừ dòng tổng doanh thu) */
+.history-table tbody tr:not(:first-child):hover {
+    background-color: #fff9f0; /* Màu cam nhạt cực nhẹ khi di chuột */
+    transition: 0.2s;
+}
+
+/* Định dạng các nút Lọc */
+.history-section button {
+    padding: 6px 15px;
+    border: 1px solid #ccc;
+    background: #fff;
+    border-radius: 4px;
+    cursor: pointer;
+    font-weight: 500;
+    transition: all 0.2s;
+}
+
+.history-section button:hover {
+    background: #f0f0f0;
+    border-color: #999;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+}
+
+/* Định dạng ô chọn ngày */
+#filter-date {
+    padding: 5px;
+    border: 1px solid #ccc;
+    border-radius: 4px;
+    font-family: inherit;
+}
+
+/* Hiệu ứng nhấp nháy nhẹ cho số tiền tổng để thu hút chú ý */
+#today-total-view {
+    color: #d32f2f !important; /* Đỏ đậm cho chuyên nghiệp */
+    text-shadow: 1px 1px 0px rgba(0,0,0,0.1);
+    letter-spacing: 0.5px;
+}
+/* Style chung cho cụm lọc */
+.filter-group {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+/* 1. Hiệu ứng cho ô chọn Ngày */
+#filter-date {
+    padding: 8px 12px;
+    border: 1px solid #ddd;
+    border-radius: 6px;
+    outline: none;
+    transition: all 0.3s ease;
+    cursor: pointer;
+    background: #fafafa;
+}
+
+#filter-date:hover {
+    border-color: #d32f2f; /* Đổi màu viền sang đỏ phở Túy */
+    background: #fff;
+    box-shadow: 0 0 8px rgba(211, 47, 47, 0.1);
+}
+
+#filter-date:focus {
+    border-color: #d32f2f;
+    box-shadow: 0 0 10px rgba(211, 47, 47, 0.2);
+    transform: scale(1.02); /* Nhích nhẹ kích thước */
+}
+
+/* 2. Hiệu ứng cho các nút Lọc ngày & Tất cả */
+.history-section button {
+    padding: 8px 16px;
+    border: 1px solid #d32f2f;
+    background: white;
+    color: #d32f2f;
+    border-radius: 6px;
+    font-weight: bold;
+    cursor: pointer;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    position: relative;
+    overflow: hidden;
+}
+
+/* Hiệu ứng di chuột vào nút */
+.history-section button:hover {
+    background: #194dbd;
+    color: white;
+    transform: translateY(-2px); /* Bay nhẹ lên trên */
+    box-shadow: 0 4px 12px rgba(211, 47, 47, 0.3);
+}
+
+/* Hiệu ứng khi nhấn giữ nút (Click) */
+.history-section button:active {
+    transform: translateY(0) scale(0.95); /* Lõm xuống khi bấm */
+}
+
+/* Riêng nút "Tất cả" cho màu khác để phân biệt nếu muốn */
+.history-section button:last-child {
+    border-color: #555;
+    color: #194dbd;
+}
+
+.history-section button:last-child:hover {
+    background: #555;
+    color: white;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+}
+/* Hiệu ứng riêng cho nút "Tất cả" */
+.history-section button:last-child {
+    border-color: #2e7d32; /* Viền màu xanh lá */
+    color: #2e7d32;        /* Chữ màu xanh lá */
+    background: white;
+    transition: all 0.3s ease;
+}
+
+/* Khi di chuột (hover) vào nút "Tất cả" */
+.history-section button:last-child:hover {
+    background: #2e7d32;   /* Nền chuyển sang xanh lá */
+    color: white;          /* Chữ chuyển sang trắng */
+    border-color: #1b5e20; /* Viền đậm hơn chút */
+    transform: translateY(-3px) scale(1.05); /* Bay lên và phóng to nhẹ */
+    box-shadow: 0 4px 15px rgba(46, 125, 50, 0.4); /* Đổ bóng xanh rực rỡ */
+}
+
+/* Hiệu ứng khi nhấn (click) */
+.history-section button:last-child:active {
+    transform: scale(0.95);
+    box-shadow: 0 2px 5px rgba(46, 125, 50, 0.2);
+}
+.tab-headers {
+    display: flex;
+    gap: 15px; /* Khoảng cách giữa 2 nút thoáng hơn */
+    margin-bottom: 20px;
+    padding: 5px;
+}
+.tab-headers {
+    background: #ebf5ef; /* Màu nền mờ bên dưới 2 nút */
+    padding: 8px;
+    border-radius: 15px;
+    border: 1px solid #eee;
+}
+
+/* Style chung cho nút Tab */
+.tab-btn {
+    flex: 1;
+    padding: 12px 20px;
+    border: none;
+    border-radius: 10px;
+    font-weight: bold;
+    font-size: 15px;
+    cursor: pointer;
+    text-transform: uppercase;
+    /* Hiệu ứng chuyển động mượt */
+    transition: all 0.3s cubic-bezier(0.165, 0.84, 0.44, 1);
+    background: #f0f0f0; /* Màu nền nút chưa chọn */
+    color: #333;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.05); /* Bóng đổ mặc định nhẹ */
+}
+
+/* HIỆU ỨNG CHỈ CHUỘT VÀO (HOVER) - Khi nút chưa được kích hoạt */
+.tab-btn:not(.active):hover {
+    transform: translateY(-5px); /* Nhấc nút lên cao */
+    background: #ffffff;         /* Chuyển nền trắng sáng */
+    color: #05e356;              /* Đổi chữ sang đỏ */
+    box-shadow: 0 10px 20px rgba(0,0,0,0.1); /* Bóng đổ rộng tạo cảm giác bay */
+}
+
+/* HIỆU ỨNG NỔI CHO NÚT ĐANG CHỌN (ACTIVE) */
+.tab-btn.active {
+    background: #05e356;
+    color: white;
+    box-shadow: 0 4px 10px rgba(211, 47, 47, 0.3); /* Bóng đỏ đặc trưng */
+}
+
+/* Khi di chuột vào nút đang active, nó cũng nổi lên nhẹ */
+.tab-btn.active:hover {
+    transform: translateY(-3px);
+    filter: brightness(1.1);
+    box-shadow: 0 8px 15px rgba(211, 47, 47, 0.4);
+}
+
+/* Hiệu ứng khi nhấn xuống */
+.tab-btn:active {
+    transform: translateY(-1px);
+    transition: 0.1s;
+}
+.btn-extra-group {
+    display: flex;
+    gap: 10px;
+    margin-top: 15px;
+}
+
+/* Style chung cho 2 nút (Tím và Xanh lá) */
+.btn-extra {
+    flex: 1;
+    border: none;
+    border-radius: 8px;
+    color: white;
+    padding: 12px 8px;
+    font-weight: bold;
+    font-size: 14px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    /* Hiệu ứng chuyển động mượt 0.3 giây */
+    transition: all 0.3s cubic-bezier(0.165, 0.84, 0.44, 1);
+    box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+}
+
+/* HIỆU ỨNG KHI CHỈ CHUỘT VÀO (HOVER) */
+.btn-extra:hover {
+    transform: translateY(-5px); /* Nhấc nút lên cao 5px */
+    filter: brightness(1.1);      /* Làm sáng màu nút một chút */
+    box-shadow: 0 10px 20px rgba(0,0,0,0.2); /* Đổ bóng rộng ra tạo cảm giác bay cao */
+}
+
+/* HIỆU ỨNG KHI NHẤN GIỮ (ACTIVE) */
+.btn-extra:active {
+    transform: translateY(-1px); /* Lún nhẹ xuống như nút bấm thật */
+    box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+    transition: 0.1s;
+}
+
+/* Màu sắc riêng cho từng nút dựa trên ảnh của bạn */
+.btn-gop { background-color: #673ab7 !important; } /* Màu tím */
+.btn-tach { background-color: #009688 !important; } /* Màu xanh teal */
+@keyframes revenue-blink-anim {
+    0% { color: #2e7d32; transform: scale(1); }
+    50% { color: #d32f2f; transform: scale(1.1); text-shadow: 0 0 5px rgba(211, 47, 47, 0.2); }
+    100% { color: #2e7d32; transform: scale(1); }
+}
+
+.revenue-blink {
+    display: inline-block; /* Quan trọng để hiệu ứng scale hoạt động */
+    animation: revenue-blink-anim 10s infinite ease-in-out;
+    font-weight: bold;
+}
+@keyframes blink-bg {
+    0% { opacity: 1; }
+    50% { opacity: 0.6; transform: scale(1.02); }
+    100% { opacity: 1; }
+}
+
+/* Áp dụng class này vào các trạng thái bạn muốn nhấp nháy */
+.table-btn.ordering, .table-btn.printed {
+    animation: blink-bg 1.5s infinite ease-in-out;
+    box-shadow: 0 0 15px rgba(211, 47, 47, 0.3);
+}
+
+/* Nếu là bàn đã in hóa đơn (chờ thanh toán), nhấp nháy nhanh hơn để nhắc nhở */
+.table-btn.printed {
+    animation-duration: 1s;
+    border: 2px solid #ff9800 !important;
+}
+@keyframes blink-red-border {
+    0% { 
+        border: none; 
+        box-shadow: 0 0 5px rgba(255, 0, 0, 0.2);
+        transform: scale(1);
+    }
+    50% { 
+        border: none; 
+        box-shadow: 0 0 25px rgba(255, 0, 0, 0.6); /* Phát sáng đỏ êm ái */
+        transform: scale(1.03); /* Phình to rất nhẹ (3%) cho chuyên nghiệp */
+    }
+    100% { 
+        border: none; 
+        box-shadow: 0 0 5px rgba(255, 0, 0, 0.2);
+        transform: scale(1);
+    }
+}
+
+/* Áp dụng cho bàn Chờ dọn (Paid) */
+.table-btn.paid {
+    background: #fff9c4 !important; 
+    color: #000 !important;
+    border: none !important;
+    /* CHỈNH Ở ĐÂY: Đổi 0.8s thành 2s để nháy chậm lại */
+    animation: blink-red-border 2s infinite ease-in-out !important; 
+}
+/* Áp dụng cho bàn Chờ dọn (Paid) */
+.table-btn.paid {
+    background: #fff9c4 !important; /* Giữ nền vàng nhạt */
+    color: #000 !important;
+    position: relative;
+    z-index: 10;
+    /* Nháy viền đỏ cực nhanh 0.8s */
+    animation: blink-red-border 0.8s infinite ease-in-out !important; 
+}
+  .stock-warning-tag {
+    background: #fff3cd; 
+    color: #856404; 
+    border-left: 5px solid #ffc107;
+    padding: 8px 12px; 
+    margin-bottom: 8px; 
+    border-radius: 4px;
+    display: flex; 
+    justify-content: space-between; 
+    font-weight: bold;
+    font-size: 13px;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+    animation: slideIn 0.3s ease-out;
+}
+
+@keyframes slideIn {
+    from { opacity: 0; transform: translateY(-10px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+        :root {
+            --color-empty: #e3f2fd; --color-ordering: #ffcdd2; 
+            --color-printed: #ffb74d; --color-paid: #c8e6c9;
+        }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f0f2f5; display: flex; flex-direction: column; align-items: center; padding: 20px; margin: 0; }
+        .main-layout { display: flex; gap: 20px; justify-content: center; width: 100%; max-width: 1250px; margin-top: 10px; }
+.table-btn.empty {
+    background: #f0f2f5 !important; /* Màu gần giống màu nền body */
+    color: #999 !important; /* Chữ xám nhẹ */
+    border: 1px solid #ffffff !important;
+    box-shadow: inset 4px 4px 8px #d1d9e6, 
+                inset -4px -4px 8px #ffffff; /* Hiệu ứng lõm xuống */
+    transition: all 0.3s ease;
+}
+
+.table-btn.empty:hover {
+    box-shadow: 4px 4px 10px #d1d9e6, 
+                -4px -4px 10px #ffffff; /* Khi di chuột vào thì nổi lên */
+    transform: translateY(-2px);
+}
+        
+        /* CỘT TRÁI: HỆ THỐNG TAB */
+        .left-panel { width: 330px; background: white; padding: 20px; border-radius: 10px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); min-height: 580px; }
+.left-panel, .menu-container, .order-detail {
+    transition: all 0.4s cubic-bezier(0.165, 0.84, 0.44, 1); /* Hiệu ứng mượt hơn */
+}
+
+.left-panel:hover, .menu-container:hover, .order-detail:hover {
+    transform: translateY(-5px); /* Nổi lên 5px */
+    box-shadow: 0 12px 24px rgba(0,0,0,0.15); /* Đổ bóng rộng và đậm hơn */
+}
+        .tab-headers { display: flex; gap: 5px; margin-bottom: 15px; border-bottom: 2px solid #eee; padding-bottom: 10px; }
+        .tab-btn { flex: 1; padding: 10px; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; background: #eee; transition: 0.3s; }
+        .tab-btn.active { background: #d32f2f; color: white; }
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+.tab-btn {
+    transition: all 0.3s ease;
+}
+
+.tab-btn:hover:not(.active) {
+    background: #e0e0e0;
+    color: #333;
+}
+
+.tab-btn.active {
+    /* Đã có màu đỏ, thêm chút đổ bóng cho nổi bật */
+    box-shadow: 0 4px 10px rgba(211, 47, 47, 0.3);
+}
+
+        /*  */
+        .stock-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+        .stock-table th, .stock-table td { border-bottom: 1px solid #eee; padding: 10px 5px; text-align: left; }
+        .low-stock { color: red; font-weight: bold; animation: blink 1s infinite; }
+        @keyframes blink { 50% { opacity: 0.5; } }
+
+        /* Sơ đồ bàn */
+      .grid-tables { 
+    display: grid; 
+    grid-template-columns: repeat(3, 1fr); 
+    gap: 15px; /* Tăng khoảng cách cho thoáng */
+}
+
+.table-btn { 
+    width: 100%; 
+    height: 85px; /* Tăng chiều cao cho cân đối */
+    border: 1px solid #eee; 
+    border-radius: 15px; /* Bo góc tròn hơn nhìn sẽ hiện đại hơn */
+    cursor: pointer; 
+    background: var(--color-empty); 
+    color: #333 !important; 
+    font-family: 'Segoe UI', sans-serif;
+    transition: all 0.3s ease; 
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 6px rgba(0,0,0,0.05); /* Đổ bóng nhẹ nhàng */
+    position: relative;
+    overflow: hidden;
+}
+.table-btn {
+    transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+}
+
+.table-btn:hover {
+    transform: translateY(-5px); /* Nâng cao thêm một chút để rõ rệt */
+    box-shadow: 0 8px 15px rgba(0,0,0,0.15); /* Đổ bóng đậm hơn khi bay lên */
+    filter: brightness(1.05); /* Làm sáng nhẹ nút để báo hiệu đang chọn */
+    cursor: pointer;}
+.table-btn.active { border-color: #333; transform: scale(1.05); z-index: 5; box-shadow: 0 4px 10px rgba(0,0,0,0.2); }
+@keyframes blink-modern {
+    0% { box-shadow: 0 0 5px rgba(0,0,0,0.1); }
+    50% { box-shadow: 0 0 20px rgba(255, 152, 0, 0.5); transform: scale(1.02); }
+    100% { box-shadow: 0 0 5px rgba(0,0,0,0.1); }
+}
+.table-btn.ordering { 
+    background: var(--color-ordering) !important;
+    border: 1px solid #fdd835;
+    animation: blink-modern 2s infinite ease-in-out;
+}
+
+.table-btn.printed { 
+    background: var(--color-printed) !important;
+    border: 1px solid #fb8c00;
+    animation: blink-modern 1s infinite ease-in-out;
+}
+.table-btn.paid { 
+    background: var(--color-paid) !important; 
+    color: #000 !important; /* ĐÃ ĐỔI SANG ĐEN */
+    border: 2px dashed #fbc02d !important; 
+}
+.table-btn.empty:hover {
+    background: #ffffff !important;
+    color: #d32f2f !important; /* Chữ chuyển sang đỏ khi rà chuột vào */
+    border: 1px solid #d32f2f !important;
+}
+
+        /* Thực đơn */
+        .menu-container { background: white; width: 360px; padding: 20px; border-radius: 10px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); }
+        .menu-item { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid #eee; }
+        .menu-info div:nth-child(1) { font-weight: bold; font-size: 15px; }
+        .menu-info div:nth-child(2) { color: #888; font-size: 12px; margin: 2px 0; }
+        .menu-info div:nth-child(3) { color: #d32f2f; font-weight: bold; font-size: 14px; }
+.menu-item {
+    transition: all 0.3s ease;
+    border-radius: 8px;
+    margin: 2px 0;
+}
+
+.menu-item:hover {
+    background: #ffffff;
+    transform: scale(1.02); /* Phình to 2% */
+    box-shadow: 0 4px 10px rgba(0,0,0,0.08); /* Đổ bóng nhẹ */
+    z-index: 2; /* Đảm bảo món đang chọn đè lên các món khác */
+    padding-left: 10px;
+    padding-right: 10px;
+}
+        .btn-add { background: #27ae60; color: white; border: none; padding: 8px 15px; border-radius: 5px; cursor: pointer; font-weight: bold; }
+.btn-add {
+    transition: all 0.2s ease;
+}
+
+.btn-add:hover {
+    background: #219150; /* Xanh đậm hơn */
+    transform: scale(1.1); /* Phình to nhẹ */
+    box-shadow: 0 4px 8px rgba(39, 174, 96, 0.3);
+}
+
+.btn-add:active {
+    transform: scale(0.9); /* Hiệu ứng nhấn nút */
+}
+.menu-item {
+    transition: all 0.2s ease;
+    padding: 12px 10px; /* Thêm padding ngang để khi hover không bị sát viền */
+    border-radius: 8px;
+}
+.item-row {
+    padding: 12px;
+    margin-bottom: 8px;
+    border-radius: 8px;
+    background: #fff;
+    transition: all 0.25s ease; /* Tạo độ mượt */
+    border: 1px solid transparent;
+}
+
+.item-row:hover {
+    background-color: #f8f9fa; /* Đổi nền xám cực nhẹ */
+    border-color: #ffebee;     /* Viền hồng nhạt */
+    transform: translateY(-10px); /* Nhích nhẹ lên trên */
+    box-shadow: 0 4px 12px rgba(0,0,0,0.08); /* Đổ bóng nhẹ tạo chiều sâu */
+}
+
+/* 2. Hiệu ứng cho ô Ghi chú (Note) khi hover và focus */
+.note-input {
+    border: 1px solid #eee;
+    transition: 0.3s;
+}
+
+.note-input:hover {
+    border-color: #ffc107; /* Đổi màu viền sang vàng khi rê chuột */
+    background: #fff;
+}
+
+.note-input:focus {
+    background: #fff;
+    border-color: #ff9800;
+    box-shadow: 0 0 5px rgba(255, 152, 0, 0.2);
+    outline: none;
+}
+
+/* 3. Hiệu ứng cho nút Xóa (nút đỏ x) */
+.btn-remove {
+    opacity: 0.6; /* Mặc định hơi mờ để bớt rối mắt */
+    transition: all 0.2s;
+    background: #ff5252;
+    border: none;
+    border-radius: 4px;
+    color: white;
+    cursor: pointer;
+}
+
+/* Khi di chuột vào dòng món ăn thì hiện rõ nút xóa */
+.item-row:hover .btn-remove {
+    opacity: 1;
+    transform: scale(1.1); /* Phóng to nhẹ nút xóa */
+}
+
+.btn-remove:hover {
+    background: #d32f2f !important; /* Đỏ đậm hơn khi trực tiếp trỏ vào nút */
+    box-shadow: 0 2px 5px rgba(211, 47, 47, 0.3);
+}
+.menu-item:hover {
+    background-color: #f8f9fa; /* Nền xám cực nhẹ */
+    transform: translateX(5px); /* Nhích sang phải một chút */
+    box-shadow: -3px 0 0 #d32f2f; /* Hiệu ứng vạch đỏ nhỏ bên trái */
+}
+.stock-table tbody tr {
+    transition: all 0.2s ease;
+    cursor: default;
+}
+
+.stock-table tbody tr:hover {
+    background-color: #fff9c4; /* Nền vàng nhạt nhẹ nhàng */
+    transform: scale(1.02); /* Phình to nhẹ cả dòng */
+    box-shadow: 0 4px 8px rgba(0,0,0,0.05); /* Đổ bóng nhẹ dưới dòng đang chọn */
+    border-radius: 4px;
+}
+
+/* Làm nổi bật ô số lượng khi chỉ vào */
+.stock-table tbody tr:hover td {
+    color: #000;
+    font-weight: bold;
+}
+
+/* Hiệu ứng cho các thẻ cảnh báo kho sắp hết */
+.stock-warning-tag {
+    transition: all 0.3s ease;
+}
+
+.stock-warning-tag:hover {
+    transform: translateX(10px); /* Nhích sang phải khi chỉ vào */
+    background: #ffe082;
+    box-shadow: 0 4px 10px rgba(255, 193, 7, 0.3);
+}
+.tab-btn {
+    transition: all 0.3s ease;
+}
+
+.tab-btn:hover:not(.active) {
+    background: #ffffff;
+    transform: translateY(-2px);
+    box-shadow: 0 4px 8px rgba(0,0,0,0.1);
+    color: #d32f2f;
+}
+
+        /* Chi tiết đơn hàng */
+        .order-detail { background: white; width: 380px; padding: 20px; border-radius: 10px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); display: flex; flex-direction: column; min-height: 580px; }
+        .customer-input { width: 100%; padding: 10px; margin: 10px 0; border: 1px solid #ddd; border-radius: 5px; box-sizing: border-box; font-size: 13px; }
+        .list-items { flex-grow: 1; border: 1px dashed #ccc; border-radius: 5px; padding: 12px; min-height: 250px; background: #fafafa; overflow-y: auto; }
+        .item-row { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid #eee; }
+        .item-header { display: flex; justify-content: space-between; align-items: center; }
+        .qty-badge { background: #d32f2f; color: white; padding: 2px 7px; border-radius: 12px; font-size: 11px; margin-left: 5px; font-weight: bold; }
+        .btn-remove { background: #ff5252; color: white; border: none; border-radius: 4px; padding: 2px 8px; cursor: pointer; font-size: 11px; }
+        .note-input { width: 100%; border: 1px solid #ddd; border-radius: 4px; padding: 6px; font-size: 12px; margin-top: 6px; background: #fffde7; box-sizing: border-box; }
+        
+        /* Nút hành động */
+        .action-group { margin-top: 15px; display: flex; flex-direction: column; gap: 10px; }
+        .btn-step { padding: 16px; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; color: white; display: none; font-size: 14px; text-transform: uppercase; box-shadow: 0 4px 6px rgba(0,0,0,0.15); transition: 0.2s; }
+        .btn-print { background: linear-gradient(135deg, #ff9800, #f57c00); }
+        .btn-pay { background: linear-gradient(135deg, #4caf50, #2e7d32); }
+        .btn-clear { background: linear-gradient(135deg, #607d8b, #455a64); }
+
+        .btn-extra-group { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 5px; }
+        .btn-extra { color: white; border: none; padding: 12px; border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: bold; }
+.btn-step {
+    transition: all 0.2s ease;
+    position: relative;
+    overflow: hidden;
+}
+/* Hiệu ứng nổi cho các nút bước (In, Thanh toán) */
+.btn-step, .btn-add {
+    transition: all 0.3s ease;
+}
+
+.btn-step:hover, .btn-add:hover {
+    transform: translateY(-3px); /* Nổi nhẹ */
+    box-shadow: 0 6px 12px rgba(0,0,0,0.2); /* Đổ bóng dưới chân nút */
+    filter: brightness(1.1); /* Làm sáng màu nút một chút */
+}
+
+.btn-step:active, .btn-add:active {
+    transform: translateY(1px); /* Lún xuống khi nhấn */
+    box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+}
+.btn-step:hover {
+    filter: brightness(1.1); /* Làm sáng nút lên */
+    transform: translateY(-2px);
+    box-shadow: 0 5px 15px rgba(0,0,0,0.15);
+}
+
+.btn-step:active {
+    transform: translateY(1px); /* Lún xuống */
+    box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+}
+
+/* Hiệu ứng riêng cho nút Xóa món trong đơn hàng */
+.btn-remove {
+    transition: all 0.2s ease;
+}
+
+.btn-remove:hover {
+    background: #d32f2f;
+    transform: scale(1.1);
+}
+
+        .history-section { margin-top: 30px; background: white; padding: 20px; border-radius: 10px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); width: 100%; max-width: 1130px; }
+        .history-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+        .history-table th, .history-table td { border: 1px solid #eee; padding: 10px; text-align: left; }
+        .total-day-row { background: #e8f5e9; font-weight: bold; font-size: 16px; color: #2e7d32; }
+
+        /* Modal */
+        .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; justify-content: center; align-items: center; }
+        .modal-content { background: white; padding: 20px; border-radius: 10px; width: 350px; max-height: 80vh; overflow-y: auto; }
+        .modal-item { padding: 12px; border-bottom: 1px solid #eee; cursor: pointer; display: flex; justify-content: space-between; }
+.modal-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 15px;
+    margin-bottom: 8px;
+    background: #f8f9fa;
+    border: 1px solid #eee;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: all 0.3s ease; /* Hiệu ứng mượt */
+}
+
+/* HIỆU ỨNG ROVER (HOVER) TRONG MODAL */
+.modal-item:hover {
+    background: #ffffff; /* Đổi nền trắng sáng */
+    transform: translateY(-4px) scale(1.01); /* Nổi lên và to nhẹ */
+    border-color: #d32f2f; /* Viền đỏ thương hiệu */
+    box-shadow: 0 6px 12px rgba(0,0,0,0.1); /* Đổ bóng sâu */
+}
+
+.modal-item:active {
+    transform: scale(0.98); /* Lún xuống khi chọn */
+}
+
+/* Thêm biểu tượng trạng thái cho đẹp */
+.modal-item span:last-child {
+    font-size: 12px;
+    padding: 4px 8px;
+    border-radius: 20px;
+}
+
+    </style>
+</head>
+<body onload="khoiTao()">
+<div id="login-overlay" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 9999; display: flex; justify-content: center; align-items: center;">
+    <div id="auth-box" style="background: white; padding: 30px; border-radius: 12px; width: 320px; box-shadow: 0 10px 25px rgba(0,0,0,0.5); text-align: center;">
+        
+        <!-- Header có thể thay đổi nội dung -->
+        <h2 id="auth-title" style="color: #d32f2f; margin-bottom: 20px;">PHỞ TÚY - ĐĂNG NHẬP</h2>
+
+        <div style="margin-bottom: 15px; text-align: left;">
+            <label style="font-size: 13px; font-weight: bold;">Tài khoản:</label>
+            <input type="text" id="auth-user" style="width: 100%; padding: 10px; margin-top: 5px; border: 1px solid #ddd; border-radius: 5px; box-sizing: border-box;">
+        </div>
+
+        <div style="margin-bottom: 20px; text-align: left;">
+            <label style="font-size: 13px; font-weight: bold;">Mật khẩu:</label>
+            <input type="password" id="auth-pass" style="width: 100%; padding: 10px; margin-top: 5px; border: 1px solid #ddd; border-radius: 5px; box-sizing: border-box;">
+        </div>
+
+        <!-- Nút bấm chính -->
+ <!-- Nút Đăng nhập (Giữ nguyên ID) -->
+<button id="auth-btn" onclick="handleAuth()" 
+    style="width: 100%; padding: 12px; background: #d32f2f; color: white; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; font-size: 16px;">
+    ĐĂNG NHẬP
+</button>
+
+<!-- Nút Xem trang chủ (Thêm class view-as-guest-btn) -->
+<button class="view-as-guest-btn" onclick="viewAsGuest()" 
+    style="width: 100%; margin-top: 10px; padding: 10px; background: #78909c; color: white; border: none; border-radius: 5px; cursor: pointer; font-size: 13px;">
+    🌐 XEM TRANG CHỦ (CHỈ XEM)
+</button>
+
+        
+        <p id="auth-msg" style="font-size: 12px; margin-top: 10px; display: none;"></p>
+
+<!-- Nút chuyển đổi -->
+<!-- Nút liên hệ cấp tài khoản -->
+<div style="margin-top: 20px; font-size: 13px; color: #666;">
+    Cần cấp tài khoản? 
+    <a href="https://zalo.me/0386261593" target="_blank" class="contact-link" style="color: #0068ff; font-weight: bold;">Zalo</a> 
+    | 
+    <a href="tel:0386261593" class="contact-link" style="color: #d32f2f; font-weight: bold;">Gọi điện 📞</a>
+</div>
+
+</div>
+
+    </div>
+</div>
+<div class="main-layout">
+    <!-- CỘT TRÁI: TAB SƠ ĐỒ & KHO & HỘI VIÊN -->
+    <div class="left-panel">
+        <div class="tab-headers">
+            <button class="tab-btn active" onclick="switchTab('tab-so-do')">SƠ ĐỒ BÀN</button>
+            <button class="tab-btn" onclick="switchTab('tab-kho')">KHO HÀNG 📦</button>
+            <button class="tab-btn" onclick="switchTab('tab-hoi-vien')">HỘI VIÊN 💳</button>
+ <button onclick="doiTab('tab-chi-tieu')" class="tab-btn" style="background: #ffebee; color: #d32f2f;">Chi tiêu💸 </button>
+        </div>
+
+        <!-- TAB SƠ ĐỒ -->
+        <div id="tab-so-do" class="tab-content active">
+            <h3 style="text-align:center; color:#d32f2f; margin-top:0">📍 Table Map</h3>
+            <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-bottom: 20px; padding: 12px; background: #fff; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); font-size: 11px; border: 1px solid #eee;">
+                <div style="display: flex; align-items: center; gap: 6px; margin: 2px 5px;">
+                    <div style="width: 14px; height: 14px; background: var(--color-empty); border: 1px solid #ccc; border-radius: 3px;"></div>
+                    <span style="color: #666;">Empty</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 6px; margin: 2px 5px;">
+                    <div style="width: 14px; height: 14px; background: var(--color-ordering); border-radius: 3px; animation: blink-bg 1.5s infinite;"></div>
+                    <span style="font-weight: bold; color: #b71c1c;">Ordering</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 6px; margin: 2px 5px;">
+                    <div style="width: 14px; height: 14px; background: var(--color-printed); border: 1px solid #ff9800; border-radius: 3px; animation: blink-bg 0.8s infinite;"></div>
+                    <span style="font-weight: bold; color: #e65100;">Eating</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 6px; margin: 2px 5px;">
+                    <div style="width: 14px; height: 14px; background: var(--color-paid); border-radius: 3px; animation: blink-red-border 0.4s infinite ease-in-out;"></div>
+                    <span style="font-weight: bold; color: #ff0000;">Clear</span>
+                </div>
+            </div>
+            <div id="low-stock-alert" style="margin-bottom: 15px; min-height: 0;"></div>
+            <div style="font-size:12px; font-weight:bold; margin: 15px 0 9px 0;">Khu Bàn</div>
+            <div class="grid-tables" id="table-grid"></div>
+            <div style="font-size:12px; font-weight:bold; margin: 15px 0 9px 0;">QUẦY BAR</div>
+            <div class="bar-area" id="bar-grid" style="display: flex; gap: 5px;"></div>
+        </div>
+
+        <!-- TAB KHO -->
+        <div id="tab-kho" class="tab-content"> 
+            <h3 style="color:#2e7d32; margin-top:0">📦 QUẢN LÝ TỒN KHO</h3>
+            <table class="stock-table">
+                <thead><tr><th>Nguyên liệu</th><th>Tồn</th><th>Số lượng thêm</th><th>Thêm/Bớt</th><th>Giới hạn</th><th>ĐVT</th></tr></thead>
+                <tbody id="stock-body"></tbody>
+            </table>
+            <p style="font-size:11px; color:#666; margin-top:10px">* Kho tự động theo định lượng bát phở khi bấm thanh toán.</p>
+        </div>
+
+        <!-- TAB HỘI VIÊN (ĐÃ CHUYỂN VÀO ĐÂY) -->
+        <div id="tab-hoi-vien" class="tab-content" style="display:none; padding: 10px;">
+            <h3 style="color:#2e7d32; margin-top:0; font-size: 18px;">💳 QUẢN LÝ HỘI VIÊN</h3>
+            <div style="background: #f9f9f9; padding: 12px; border-radius: 8px; border: 1px solid #eee; margin-bottom: 15px;">
+    <div style="display: flex; flex-direction: column; gap: 8px;">
+        <input type="text" id="hv-ten" placeholder="Tên khách hàng" style="width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 5px; font-size: 14px; box-sizing: border-box;">
+        
+        <input type="tel" id="hv-sdt" placeholder="Số điện thoại" style="width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 5px; font-size: 14px; box-sizing: border-box;">
+        
+        <div style="display: flex; align-items: center; background: white; border: 1px solid #ccc; border-radius: 5px; padding-right: 5px;">
+             <span style="padding-left: 10px; font-size: 12px; color: #666;">🎂</span>
+             <input type="date" id="hv-ngaysinh" style="flex: 1; padding: 10px; border: none; outline: none; font-size: 14px; background: transparent;">
+        </div>
+
+        <input type="text" id="hv-sothich" placeholder="Sở thích (ví dụ: Ít hành...)" style="width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 5px; font-size: 14px; box-sizing: border-box;">
+    </div>
+    
+    <button onclick="themHoiVien()" id="btn-save-hv" style="width: 100%; margin-top: 12px; padding: 12px; background: #2e7d32; color: white; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; font-size: 14px; transition: 0.3s; display: flex; align-items: center; justify-content: center; gap: 8px;">
+        <span>+</span> THÊM HỘI VIÊN MỚI
+    </button>
+</div>
+            <table class="stock-table" style="width: 100%; font-size: 12px;">
+                <thead>
+                    <tr style="background: #f4f4f4;">
+                        <th style="text-align: left; padding: 8px;">Khách hàng</th>
+                        <th style="text-align: center; padding: 8px;">SĐT / Ngày sinh</th>
+                        <th style="text-align: center; padding: 8px;">Sửa / Xóa</th>
+                    </tr>
+                </thead>
+                <tbody id="ds-hoi-vien-body"></tbody>
+            </table>
+        </div>
+
+<div id="tab-chi-tieu" class="tab-content" style="display:none; padding: 10px;">
+    <h3 style="color:#d32f2f; margin: 0 0 10px 0; font-size: 16px;">💸 CHI TIÊU</h3>
+    
+    <div style="background: #fff; padding: 10px; border-radius: 8px; border: 1px solid #ffcdd2; margin-bottom: 10px;">
+        <!-- Dòng 1: Tên hàng -->
+       <input type="text" id="cp-ten" list="danh-sach-hang" 
+       placeholder="Tên hàng..." 
+       autocomplete="off" 
+       onclick="this.value=''; this.focus();"
+       onfocus="this.value='';"
+       style="width:100%; padding:8px; border-radius:4px; border:1px solid #ccc; margin-bottom:6px; box-sizing:border-box;">
+
+<datalist id="danh-sach-hang">
+    <option value="🥩 Thịt bò">
+    <option value="🍜 Bánh phở">
+    <option value="🥚 Trứng">
+    <option value="🥖 Quẩy">
+    <option value="🌿 Hành lá">
+    <option value="🧂 Gia vị">
+</datalist>
+
+
+        <!-- Dòng 2: SL - Tiền - Ngày -->
+        <div style="display: flex; gap: 4px; margin-bottom: 8px;">
+            <input type="number" id="cp-sl" placeholder="SL" style="width: 22%; padding:8px; border:1px solid #ccc; border-radius:4px; box-sizing:border-box;">
+           <input type="text" id="cp-tien" placeholder="Tổng tiền" oninput="dinhDangTien(this)" 
+       style="width: 43%; padding:8px; border:1px solid #ccc; border-radius:4px; box-sizing:border-box;">
+
+            <input type="date" id="cp-ngay" style="width: 35%; padding:8px; border:1px solid #ccc; border-radius:4px; font-size:11px; box-sizing:border-box;">
+        </div>
+
+        <button onclick="themChiTieu()" style="width:100%; padding:10px; background:#d32f2f; color:white; border:none; border-radius:4px; font-weight:bold; cursor:pointer; font-size:14px;">
+            + THÊM CHI PHÍ
+        </button>
+    </div>
+<!-- Bộ lọc chi tiêu -->
+<div style="background: #f8f9fa; padding: 12px; border-radius: 10px; border: 1px solid #eee; margin-bottom: 12px;">
+    <!-- Khối chứa 2 ô ngày -->
+    <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 10px;">
+        <input type="date" id="filter-tu-ngay" 
+               class="input-focus-effect" 
+               onchange="document.getElementById('filter-den-ngay').value = this.value"
+               style="flex: 1; padding: 10px; border-radius: 8px; font-size: 13px;">
+        
+        <span style="font-weight: bold; color: #d32f2f;">➜</span>
+        
+        <input type="date" id="filter-den-ngay" 
+               class="input-focus-effect" 
+               style="flex: 1; padding: 10px; border-radius: 8px; font-size: 13px;">
+    </div>
+
+    <!-- Khối chứa 2 nút bấm -->
+    <div style="display: flex; gap: 8px;">
+        <button onclick="locChiTieuKhoangNgay()" 
+                class="btn-hover-effect"
+                style="flex: 2; background: #2e7d32; color: white; border: none; padding: 10px; border-radius: 8px; font-weight: bold; font-size: 14px;">
+            🔍 LỌC DỮ LIỆU
+        </button>
+        
+        <button onclick="hienThiChiTieu()" 
+                class="btn-hover-effect"
+                style="flex: 1; background: #757575; color: white; border: none; padding: 10px; border-radius: 8px; font-size: 14px;">
+            TẤT CẢ
+        </button>
+    </div>
+</div>
+    <!-- Tổng chi -->
+    <div style="background:#333; color:#fff; padding:8px 12px; border-radius:4px; margin-bottom:10px; display:flex; justify-content:space-between; font-size:13px;">
+        <span>TỔNG CHI:</span> 
+        <span id="tong-chi-thang" style="color:#ffeb3b; font-weight:bold;">0đ</span>
+    </div>
+
+    <!-- Bảng hiển thị (Đã thu nhỏ chữ) -->
+    <div class="expense-scroll-container" style="max-height: 300px; overflow-y: auto; border: 1px solid #eee; border-radius: 8px;">
+    <table style="width:100%; border-collapse: collapse; font-size: 12px; min-width: 320px;">
+        <thead style="position: sticky; top: 0; z-index: 10; background: #f8f9fa;">
+            <tr style="border-bottom: 2px solid #ddd;">
+                <th style="padding:10px 5px; text-align:left; color:#666;">Ngày</th>
+                <th style="padding:10px 5px; text-align:left; color:#666;">Nội dung</th>
+                <th style="padding:10px 5px; text-align:center; color:#666;">SL</th>
+                <th style="padding:10px 5px; text-align:right; color:#666;">Tiền</th>
+                <th style="padding:10px 5px; text-align:center; color:#666;">X</th>
+            </tr>
+        </thead>
+        <tbody id="ds-chi-tieu-body">
+            <!-- Dữ liệu đổ vào đây -->
+        </tbody>
+    </div>
+</div>
+</div>
+
+
+
+
+  
+            </thead>
+            <tbody id="ds-chi-tieu-body"></tbody>
+        </table>
+    </div>
+</div>
+</div>
+
+    <!-- PHẦN MENU GIỮA -->
+
+   <div class="menu-container">
+    <!-- THANH TIÊU ĐỀ: TÊN TIỆM - NÚT DARKMODE - ĐỒNG HỒ -->
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; border-bottom: 2px double #d32f2f; padding-bottom: 8px; gap: 10px;">
+        
+      <!-- 1. Tên tiệm -->
+<div style="display: flex; flex-direction: column; min-width: 0;">
+    <h2 id="brand-title" style="margin: 0; font-size: 20px; white-space: nowrap; line-height: 1.1; cursor: pointer; user-select: none;">
+        🍜 Phở Túy 11h
+    </h2>
+    
+    <!-- Dòng địa chỉ chạy bên dưới -->
+    <div class="address-marquee-header">
+        <span>📍 Số nhà 11,Phố Bà Triệu, TP. Hải Dương - Hotline: 0999.999.888 - Mở Cửa 06h-11h ✨</span>
+    </div>
+</div>
+        <button onclick="toggleDarkMode()" id="dark-mode-toggle" 
+            style="padding: 6px 12px; border-radius: 15px; border: 1px solid #ddd; cursor: pointer; background: #333; color: #fff; font-size: 12px; font-weight: bold; transition: 0.3s; display: flex; align-items: center; gap: 5px; white-space: nowrap;">
+            🌙 <span>Tối</span>
+        </button>
+
+        <!-- 3. Đồng hồ -->
+        <div id="mini-clock" style="text-align: right; line-height: 1.1; min-width: 90px;">
+            <div id="clock-date" style="font-size: 10px; color: #d32f2f; font-weight: bold;">01/04/2026</div>
+            <div id="clock-time" style="font-size: 16px; font-weight: 900; color: #333; font-family: 'Courier New', monospace;">14:30:05</div>
+        </div>
+    </div>
+
+       <div id="stock-counter-section" style="margin-bottom: 20px; padding: 15px; background: #fffdf7; border: 2px dashed #ffd54f; border-radius: 12px;">
+    <h4 style="margin: 0 0 10px 0; color: #d32f2f; text-align: center; font-size: 14px;">
+        📊 SUẤT BÁN NGÀY: <span id="current-date-display" style="color: #555;">--/--/----</span>
+    </h4>
+    
+    <div id="stock-display-list"></div>
+
+    <!-- PHẦN MỚI: Dòng chữ chạy cảnh báo -->
+    <div id="stock-warning-box" class="stock-alert-container"></div>
+</div>
+
+
+
+<div style="display: flex; gap: 8px; margin-bottom: 15px; padding: 5px; background: #f5f5f5; border-radius: 12px; border: 1px solid #eee;">
+    <button id="btn-tab-don" onclick="chuyenTabMenu('don')" 
+        style="flex: 1; padding: 12px; border: none; border-radius: 10px; font-weight: bold; cursor: pointer; transition: all 0.3s; background: #2e7d32; color: white; box-shadow: 0 4px 10px rgba(46,125,50,0.2);">
+        🍜 MENU ĐƠN
+    </button>
+    <button id="btn-tab-combo" onclick="chuyenTabMenu('combo')" 
+        style="flex: 1; padding: 12px; border: none; border-radius: 10px; font-weight: bold; cursor: pointer; transition: all 0.3s; background: white; color: #666;">
+        🍱 MENU COMBO
+    </button>
+</div>
+
+        <div id="menu-list"></div>
+    </div>
+    <!-- PHẦN CHI TIẾT ĐƠN PHẢI -->
+    <div class="order-detail">
+   <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 10px;">
+    <h3 style="margin: 0; font-size: 16px; white-space: nowrap;">📋 CHI TIẾT ĐƠN</h3>
+    
+    <!-- Nút Chọn Bàn đã được đưa lên đây -->
+    <div id="current-focus" 
+         onclick="switchTab('tab-so-do')" 
+         style="flex: 1; background: #f8f9fa; padding: 6px 10px; text-align: center; 
+                font-weight: bold; border-radius: 6px; border: 1px solid #ddd; 
+                font-size: 12px; cursor: pointer; color: #333; transition: 0.3s;
+                white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+        Chọn Bàn
+    </div>
+    </div>
+    <!-- Ô nhập có kết nối với danh sách gợi ý -->
+    <input type="text" id="cust-name-input" class="customer-input" 
+           placeholder="Tên khách / SĐT..." 
+           list="members-list" 
+           oninput="xuLyTimHoiVien(this.value)"
+           onchange="luuKhachHang()">
+    
+    <!-- Kho chứa danh sách hội viên để gợi ý -->
+    <datalist id="members-list"></datalist>
+
+    <div id="order-list" class="list-items"></div>
+       <div class="cart-summary">
+    <div class="summary-line"><span>Tiền món:</span> <span id="subtotal-view">0</span>đ</div>
+    
+    <!-- Dòng hiển thị số tiền được giảm -->
+    <div class="summary-line" style="color: #2e7d32;">
+        <span>Giảm giá (<span id="voucher-name">Không</span>):</span> 
+        -<span id="discount-view">0</span>đ
+    </div>
+
+    <div class="summary-line"><span>Thuế GTGT (2%):</span> <span id="tax-view">0</span>đ</div>
+    
+    <div class="summary-line" style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid #ddd; padding-top: 5px; margin-top: 5px;">
+    <!-- Bên trái: Hiển thị tiền -->
+    <div>
+        <span style="font-weight: bold;">TỔNG CỘNG:</span><br>
+        <span id="total-view" style="font-size: 20px; color: #d32f2f; font-weight: bold;">0</span>đ
+    </div>
+
+    <!-- Bên phải: Nơi chứa mã QR (Vùng bạn khoanh vàng) -->
+  <div id="qr-payment-area" style="min-width: 85px; min-height: 85px; background: #f9f9f9; border-radius: 4px;"></div>
+</div>
+
+  <!-- Khu vực chọn mã Voucher cho nhân viên -->
+<div style="margin-top: 10px; padding: 8px; background: #f1f8e9; border: 1px dashed #2e7d32; border-radius: 5px;">
+    <div style="font-size: 11px; color: #2e7d32; margin-bottom: 5px; font-weight: bold;">
+        🎁 CHỌN MÃ GIẢM GIÁ:
+    </div>
+    <div style="display: flex; gap: 5px;">
+        <!-- Thay input bằng select -->
+        <select id="voucher-input" style="flex:1; font-size:12px; padding:3px; border-radius:3px; border:1px solid #ccc; outline: none;">
+            <option value="">-- Không áp dụng --</option>
+            <option value="tuytam">Túy Tâm (5%)</option>
+            <option value="tuythuong">Túy Thượng (10%)</option>
+            <option value="photuy11">Phở Túy 11 (15%)</option>
+        </select>
+        
+        <button onclick="apDungVoucher()" style="background:#2e7d32; color:white; border:none; padding:3px 10px; cursor:pointer; border-radius:3px;">Áp dụng</button>
+        <button onclick="xoaVoucher()" style="background:#ddd; border:none; padding:3px 8px; cursor:pointer; border-radius:3px;">X</button>
+    </div>
+</div>
+</div>
+        <div class="action-group">
+            <button id="step-print" class="btn-step btn-print" onclick="chuyenBuoc('printed')">🖨️ IN HÓA ĐƠN & GỬI BẾP</button>
+            <button id="step-pay" class="btn-step btn-pay" onclick="chuyenBuoc('paid')">💰 THANH TOÁN ( KHO)</button>
+            <button id="step-clear" class="btn-step btn-clear" onclick="chuyenBuoc('empty')">🧹 ĐÃ DỌN BÀN XONG</button>
+            <div id="extra-actions" class="btn-extra-group">
+                <button class="btn-extra btn-gop" onclick="moModalGop()">🔗 GỘP BÀN</button>
+                <button class="btn-extra btn-tach" onclick="moModalTachMón()">✂️ TÁCH MÓN</button>
+            </div>
+        </div>
+    </div>
+</div>      
+<div id="modal-container" class="modal">
+    <div class="modal-content" style="position: relative;"> <!-- Bắt buộc có position: relative -->
+        
+        <!-- NÚT X ĐÃ CHUYỂN SANG PHẢI -->
+        <button class="close-modal-x" onclick="dongModal()">&times;</button>
+        
+        <h3 id="modal-title" style="margin-top:0; font-size: 15px; text-align: center; border-bottom: 1px solid #eee; padding-bottom: 10px;">
+            Gộp [null] vào bàn:
+        </h3>
+        
+        <div id="modal-body">
+            <!-- Danh sách bàn hiện tại của bạn -->
+        </div>
+    </div>
+</div>
+
+<div class="history-section" style="padding: 5px;">
+    <!-- TIÊU ĐỀ & BỘ LỌC (CỐ ĐỊNH) -->
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom: 10px;">
+        <h3 style="margin:0; font-size: 16px; color: #1565c0;">⏳ LỊCH SỬ</h3>
+        <div style="display:flex; gap:3px;">
+            <input type="date" id="filter-date" style="font-size: 11px; padding: 4px; border: 1px solid #ccc; border-radius: 4px;">
+            <button onclick="locDoanhThu()" style="font-size: 11px; padding: 4px 8px; background: #1976d2; color: white; border: none; border-radius: 4px; cursor: pointer;">Lọc</button>
+            <button onclick="xemTatCa()" style="font-size: 11px; padding: 4px 8px; background: #757575; color: white; border: none; border-radius: 4px; cursor: pointer;">Tất cả</button>
+        </div>
+    </div>
+
+    <!-- TỔNG DOANH THU (CỐ ĐỊNH) -->
+    <div style="background: #fff3e0; padding: 10px; border-radius: 6px; border: 1px solid #ffe0b2; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center;">
+        <span style="font-weight: bold; font-size: 12px; color: #140901;">TỔNG CHỌN:</span>
+        <span id="today-total-view" style="color: #fc3f00; font-size: 1.4em; font-weight: bold; text-shadow: 1px 1px 1px #fff;">0đ</span>
+    </div>
+
+    <!-- VÙNG CÓ THANH KÉO (SCROLL) -->
+    <div style="max-height: 500px; overflow-y: auto; border: 1px solid #eee; border-radius: 4px; background: #fff;">
+        <table class="history-table" style="width: 100%; border-collapse: collapse; font-size: 11px; table-layout: fixed;">
+            <thead>
+    <tr style="background: #e3f2fd; position: sticky; top: 0; z-index: 10; box-shadow: 0 1px 2px rgba(0,0,0,0.1);">
+        <th style="padding: 8px 4px; border: 1px solid #ddd; width: 75px;">Ngày</th>
+        <th style="padding: 8px 4px; border: 1px solid #ddd; width: 75px;">Giờ</th>
+        <th style="padding: 8px 4px; border: 1px solid #ddd; width: 50px;">Vị trí</th>
+        
+        <!-- CHỈNH TẠI ĐÂY: Tăng từ 65px lên 120px để đủ chỗ cho Tên + SĐT -->
+        <th style="padding: 8px 4px; border: 1px solid #ddd; width: 120px;">Khách</th>
+        
+        <th style="padding: 8px 4px; border: 1px solid #ddd;">Món (SL)</th>
+        <th style="padding: 8px 4px; border: 1px solid #ddd; width: 90px;">Tổng tiền</th>
+    </tr>
+</thead>
+
+            
+            <tbody id="history-body">
+                <!-- Dữ liệu đơn hàng sẽ được JavaScript chèn vào đây -->
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- FIREBASE -->
+<script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+ 
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyAtwr87l4pjnInOvL_9TMkBRi-xzkp2YGA",
+  authDomain: "pho-tuy.firebaseapp.com",
+  databaseURL: "https://pho-tuy-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "pho-tuy",
+  storageBucket: "pho-tuy.firebasestorage.app",
+  messagingSenderId: "35188816759",
+  appId: "1:35188816759:web:bc02d1bf99ad16e6f3bf72"
+};
+ 
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+const ANH_XA_KHO = {
+    'Thịt bò': 'thit_bo',
+    'Bánh phở': 'banh_pho',
+    'Trứng': 'trung',
+    'Quẩy': 'quay',
+    'Hành lá': 'hanh_la', // Nếu bạn có thêm hành
+    'Gia vị': 'gia_vi'
+};
+ // 1. ĐỊNH LƯỢNG (Recipe) - Khớp chính xác với tên trong MENU
+const RECIPES = {
+    // --- Món đơn (Giữ nguyên của bạn) ---
+    'Túy Tâm': { 'banh_pho': 150, 'thit_bo': 65, 'nuoc_dung': 350 },
+    'Túy Thượng': { 'banh_pho': 200, 'thit_bo': 65, 'nuoc_dung': 350 },
+    'Túy Long Hỏa Châu': { 'trung': 1 },
+    'Túy Long Tiềm Thủy': { 'nuoc_dung': 150 },
+    'Quẩy': { 'quay': 4 },
+
+    // --- Cập nhật COMBO (Tự động trừ nhiều thứ) ---
+    'Combo Thượng Thủy': { 
+        'banh_pho': 200, 'thit_bo': 65, 'nuoc_dung': 350, // Của Túy Thượng + Trứng hấp
+        'trung': 1 
+    },
+    'Combo Tâm Châu': { 
+        'banh_pho': 150, 'thit_bo': 65, 'nuoc_dung': 350, 
+        'trung': 1 // Thêm 1 quả trứng chần
+    },
+    'Combo Song Long Hội Tụ': { 
+        'banh_pho': 400, 'thit_bo': 130, 'nuoc_dung': 700, // Gấp đôi
+        'trung': 2, 'quay': 4 
+    }
+};
+
+
+// 2. KHO HÀNG (Giữ nguyên của bạn)
+let KHO = JSON.parse(localStorage.getItem('phoTuy_Stock')) || {
+    'banh_pho': { ten: 'Bánh phở', ton: 10000, dvt: 'g', min: 1000 },
+    'thit_bo': { ten: 'Thịt bò', ton: 5000, dvt: 'g', min: 500 },
+    'nuoc_dung': { ten: 'Nước dùng', ton: 20000, dvt: 'ml', min: 2000 },
+    'trung': { ten: 'Trứng', ton: 100, dvt: 'quả', min: 10 },
+    'quay': { ten: 'Quẩy', ton: 200, dvt: 'cái', min: 20 }
+};
+
+// 3. THỰC ĐƠN - Thêm thuộc tính soldToday để đếm
+// Tìm đoạn khai báo MENU cũ của bạn và thay bằng đoạn này:
+// Thử lấy dữ liệu cũ từ bộ nhớ, nếu không có thì mới dùng giá trị mặc định (100, 50)
+// 1. Khai báo mặc định
+
+   const DEFAULT_MENU = [
+    // --- MENU ĐƠN ---
+    { ten: 'Túy Tâm', gia: 50000, loai: 'don', desc: 'Phở Thường', soldToday: 0, limit: 100, img: 'https://gstatic.com' },
+    { ten: 'Túy Thượng', gia: 80000, loai: 'don', desc: 'Phở Đặc Biệt', soldToday: 0, limit: 50, img: 'https://gstatic.com' },
+    { ten: 'Túy Long Hỏa Châu', gia: 10000, loai: 'don', desc: 'Trứng Chần', soldToday: 0, limit: 30, img: 'https://gstatic.com' },
+    { ten: 'Túy Long Tiềm Thủy', gia: 20000, loai: 'don', desc: 'Trứng Hấp', soldToday: 0, limit: 30, img: 'https://gstatic.com' },
+    { ten: 'Quẩy', gia: 10000, loai: 'don', desc: '4 chiếc', soldToday: 0, limit: 200, img: 'https://gstatic.com' },
+   
+    // --- MENU COMBO ---
+    { ten: 'Combo Thượng Thủy', gia: 89000, loai: 'combo', desc: 'Túy Thượng + Túy Long Tiềm Thủy', soldToday: 0, limit: 20, img: 'https://gstatic.com' },
+    { ten: 'Combo Tâm Châu', gia: 55000, loai: 'combo', desc: 'Túy Tâm + Túy Long Hỏa Châu', soldToday: 0, limit: 25, img: 'https://gstatic.com' },
+    { ten: 'Combo Song Long Hội Tụ', gia: 175000, loai: 'combo', desc: '2 Túy Thượng + 2 Túy Long Tiềm Thủy + Quẩy', soldToday: 0, limit: 10, img: 'https://gstatic.com' }
+];
+
+
+
+let tabMenuHienTai = 'don'; // Biến theo dõi tab đang chọn
+
+
+let lichSuChiTieu = JSON.parse(localStorage.getItem('phoTuyExpenses')) || [];
+
+function doiTab(id) {
+    document.querySelectorAll('.tab-content').forEach(t => t.style.display = 'none');
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById(id).style.display = 'block';
+    
+    // Active nút bấm
+    const btn = Array.from(document.querySelectorAll('.tab-btn')).find(b => b.getAttribute('onclick').includes(id));
+    if(btn) btn.classList.add('active');
+
+    if(id === 'tab-chi-tieu') hienThiChiTieu();
+}
+
+
+
+
+// Hàm tự động xác định Đơn vị tính dựa vào tên
+function layDonViTinh(ten) {
+    const t = ten.toLowerCase();
+    if (t.includes("quẩy")) return "cái";
+    if (t.includes("thịt") || t.includes("bò") || t.includes("phở")) return "kg";
+    if (t.includes("trứng")) return "quả";
+    if (t.includes("hành") || t.includes("rau")) return "bó";
+    if (t.includes("nước") || t.includes("mắm")) return "lít";
+    return "đv"; // Mặc định
+}
+
+// 1. Hàm tự động thêm dấu phẩy ngay khi đang gõ
+function dinhDangTien(input) {
+    // Xóa hết ký tự không phải số
+    let v = input.value.replace(/\D/g, "");
+    // Thêm dấu phẩy phân cách hàng nghìn
+    input.value = v.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+// 2. Cập nhật lại hàm thêm chi tiêu để hiểu được số có dấu phẩy
+function themChiTieu() {
+    const tenInput = document.getElementById('cp-ten').value.trim();
+    const sl = parseFloat(document.getElementById('cp-sl').value);
+    const chuoiTien = document.getElementById('cp-tien').value.replace(/,/g, "");
+    const tien = parseInt(chuoiTien);
+    const ngay = document.getElementById('cp-ngay').value;
+
+    if (!tenInput || isNaN(sl) || isNaN(tien) || !ngay) {
+        return alert("⚠️ Vui lòng nhập đủ thông tin!");
+    }
+
+    // --- LOGIC CỘNG KHO ---
+    // 1. Làm sạch tên (xóa Icon)
+    const tenThuan = tenInput.replace(/🥩 |🍜 |🥚 |🥖 |🌿 |🧂 /g, "").trim();
+    
+    // 2. Tìm mã kho tương ứng (vd: 'Thịt bò' -> 'thit_bo')
+    const maKho = ANH_XA_KHO[tenThuan];
+
+    if (maKho && KHO[maKho]) {
+        // 3. Chuyển đổi đơn vị nếu cần (vd: Nhập 1kg thịt bò -> cộng 1000g vào kho)
+        let soLuongQuyDoi = sl;
+        if (KHO[maKho].dvt === 'g' || KHO[maKho].dvt === 'ml') {
+            soLuongQuyDoi = sl * 1000; 
+        }
+
+        // 4. Cộng vào biến KHO
+        KHO[maKho].ton += soLuongQuyDoi;
+        
+        // 5. Lưu lại kho
+        localStorage.setItem('phoTuy_Stock', JSON.stringify(KHO));
+        
+        // Cập nhật giao diện kho (nếu bạn có hàm này)
+        if (typeof hienThiKho === "function") hienThiKho();
+        
+        console.log(`✅ Đã cộng ${soLuongQuyDoi} ${KHO[maKho].dvt} vào kho ${KHO[maKho].ten}`);
+    } else {
+        console.warn("⚠️ Món này không có trong danh mục quản lý kho tự động.");
+    }
+
+    // --- LƯU LỊCH SỬ CHI TIÊU ---
+    const item = { id: Date.now(), ten: tenInput, sl: sl, donVi: layDonViTinh(tenInput), tien: tien, ngay: ngay };
+    let lichSu = JSON.parse(localStorage.getItem('phoTuyExpenses')) || [];
+    lichSu.push(item);
+    localStorage.setItem('phoTuyExpenses', JSON.stringify(lichSu));
+    
+    // Reset form
+    document.getElementById('cp-ten').value = '';
+    document.getElementById('cp-sl').value = '';
+    document.getElementById('cp-tien').value = '';
+    hienThiChiTieu();
+}
+
+function hienThiChiTieu() {
+    const body = document.getElementById('ds-chi-tieu-body');
+    if(!body) return;
+
+    // --- 1. RESET CÁC Ô LỌC VÀ TIÊU ĐỀ ---
+    const tuNgay = document.getElementById('filter-tu-ngay');
+    const denNgay = document.getElementById('filter-den-ngay');
+    const label = document.getElementById('label-tong-chi');
+
+    if (tuNgay) tuNgay.value = ''; // Xóa ngày trong ô "Từ ngày"
+    if (denNgay) denNgay.value = ''; // Xóa ngày trong ô "Đến ngày"
+    if (label) label.innerText = "TỔNG CHI:"; // Đưa tiêu đề về mặc định
+
+    // --- 2. LẤY DỮ LIỆU GỐC ---
+    let lichSu = JSON.parse(localStorage.getItem('phoTuyExpenses')) || [];
+    let tong = 0;
+
+    // Sắp xếp ngày mới nhất lên đầu
+    const dataSorted = [...lichSu].sort((a, b) => new Date(b.ngay) - new Date(a.ngay));
+
+    // --- 3. VẼ LẠI BẢNG ---
+    body.innerHTML = dataSorted.map((item, index) => {
+        tong += item.tien;
+        const ngayVn = item.ngay.split('-').reverse().join('/');
+        const classDv = item.donVi === 'kg' ? 'tag-kg' : (item.donVi === 'cái' ? 'tag-cai' : 'tag-qua');
+
+        return `
+            <tr class="${index === 0 ? 'row-new' : ''}" style="transition: 0.3s; border-bottom: 1px solid #eee;">
+                <td style="padding: 10px; font-size: 11px; color: #888;">${ngayVn}</td>
+                <td style="padding: 10px;"><strong>${item.ten}</strong></td>
+                <td style="padding: 10px; text-align: center;">
+                    <span style="font-weight:bold;">${item.sl}</span> 
+                    <span class="tag-dv ${classDv}">${item.donVi}</span>
+                </td>
+                <td style="padding: 10px; text-align: right; font-weight: bold; color: #d32f2f;">
+                    ${item.tien.toLocaleString()}đ
+                </td>
+                <td style="padding: 10px; text-align: center;">
+                    <button onclick="xoaChiTieu(${item.id})" style="border:none; background:none; color:#ccc; cursor:pointer; font-size: 16px; transition: 0.3s;" onmouseover="this.style.color='red'" onmouseout="this.style.color='#ccc'">✕</button>
+                </td>
+            </tr>`;
+    }).join('');
+
+    // Cập nhật lại con số tổng tiền
+    document.getElementById('tong-chi-thang').innerText = tong.toLocaleString() + 'đ';
+}
+function locChiTieuKhoangNgay() {
+    const tuNgay = document.getElementById('filter-tu-ngay').value;
+    const denNgay = document.getElementById('filter-den-ngay').value;
+
+    // 1. Kiểm tra nếu chưa chọn ngày
+    if (!tuNgay || !denNgay) {
+        alert("⚠️ Bạn cần chọn cả ngày Bắt đầu và ngày Kết thúc!");
+        return;
+    }
+
+    const body = document.getElementById('ds-chi-tieu-body');
+    // Lưu ý: Key phải khớp với lúc bạn lưu (phoTuyExpenses)
+    let lichSu = JSON.parse(localStorage.getItem('phoTuyExpenses')) || [];
+    let tong = 0;
+
+    // 2. Lọc dữ liệu (So sánh chuỗi YYYY-MM-DD trực tiếp)
+    const dataFiltered = lichSu.filter(item => {
+        return item.ngay >= tuNgay && item.ngay <= denNgay;
+    });
+
+    console.log("Dữ liệu lọc được:", dataFiltered); // Kiểm tra trong Console (F12)
+
+    // 3. Hiển thị tiêu đề khoảng ngày
+    const tVn = tuNgay.split('-').reverse().join('/');
+    const dVn = denNgay.split('-').reverse().join('/');
+    const label = document.getElementById('label-tong-chi');
+    if (label) label.innerText = `TỔNG CHI (${tVn} - ${dVn}):`;
+
+    // 4. Vẽ bảng
+    if (dataFiltered.length === 0) {
+        body.innerHTML = `<tr><td colspan="5" style="text-align:center; padding:30px; color:#999;">Không có dữ liệu trong khoảng này.</td></tr>`;
+        document.getElementById('tong-chi-thang').innerText = '0đ';
+        return;
+    }
+
+    body.innerHTML = dataFiltered.map((item) => {
+        tong += item.tien;
+        const nVn = item.ngay.split('-').reverse().join('/');
+        const classDv = item.donVi === 'kg' ? 'tag-kg' : (item.donVi === 'cái' ? 'tag-cai' : 'tag-qua');
+
+        return `
+            <tr style="border-bottom: 1px solid #eee;">
+                <td style="padding: 10px; font-size: 11px; color: #888;">${nVn}</td>
+                <td style="padding: 10px;"><strong>${item.ten}</strong></td>
+                <td style="padding: 10px; text-align: center;">
+                    <span style="font-weight:bold;">${item.sl}</span> 
+                    <span class="tag-dv ${classDv}">${item.donVi}</span>
+                </td>
+                <td style="padding: 10px; text-align: right; font-weight: bold; color: #d32f2f;">
+                    ${item.tien.toLocaleString()}đ
+                </td>
+                <td style="padding: 10px; text-align: center;">
+                    <button onclick="xoaChiTieu(${item.id})" style="border:none; background:none; color:#ccc; cursor:pointer;">✕</button>
+                </td>
+            </tr>`;
+    }).join('');
+
+    document.getElementById('tong-chi-thang').innerText = tong.toLocaleString() + 'đ';
+}
+function xoaChiTieu(id) {
+    if (confirm("Xóa khoản chi này?")) {
+        let lichSu = JSON.parse(localStorage.getItem('phoTuyExpenses')) || [];
+        lichSu = lichSu.filter(i => i.id !== id);
+        localStorage.setItem('phoTuyExpenses', JSON.stringify(lichSu));
+        hienThiChiTieu();
+    }
+}
+
+// 3. Gán biến MENU chính thức
+// Khai báo MENU là một biến toàn cục để các hàm đều dùng được
+let MENU = khoiTaoDuLieuNgayMoi(); 
+
+function khoiTaoDuLieuNgayMoi() {
+    const homNay = new Date().toLocaleDateString('vi-VN');
+    const ngayDaLuu = localStorage.getItem('phoTuy_LastUpdateDate');
+    let menuLuuTru = JSON.parse(localStorage.getItem('phoTuy_MenuStats'));
+
+    // TRƯỜNG HỢP 1: Sang ngày mới hoặc chưa có dữ liệu -> Reset sạch về mặc định
+    if (homNay !== ngayDaLuu || !menuLuuTru) {
+        localStorage.setItem('phoTuy_LastUpdateDate', homNay);
+        localStorage.setItem('phoTuy_MenuStats', JSON.stringify(DEFAULT_MENU));
+        return DEFAULT_MENU;
+    }
+
+    // TRƯỜNG HỢP 2: Vẫn trong ngày cũ -> Cập nhật Tên/Giá/Mô tả mới từ code 
+    // nhưng giữ lại số lượng đã bán (soldToday) từ bộ nhớ máy
+    const menuCapNhat = DEFAULT_MENU.map(monMoi => {
+        // Tìm món cũ tương ứng (dựa trên tên gần đúng để tránh lỗi typo)
+        const monCu = menuLuuTru.find(m => m.ten === monMoi.ten || m.ten.includes(monMoi.ten.substring(0,5)));
+        if (monCu) {
+            monMoi.soldToday = monCu.soldToday; // Giữ lại số lượng đã bán của hôm nay
+        }
+        return monMoi;
+    });
+
+    // Lưu bản đã cập nhật tên mới vào máy để lần sau F5 vẫn hiện đúng
+    localStorage.setItem('phoTuy_MenuStats', JSON.stringify(menuCapNhat));
+    return menuCapNhat;
+}const TABLES = ["Bàn 1", "Bàn 2", "Bàn 3", "Bàn 4", "Bàn 5", "Bàn 6", "Bàn 7", "Bàn 8"];
+    const BARS = ["Bar 1", "Bar 2", "Bar 3", "Bar 4", "Bar 5"];
+
+    let duLieuCacBan = JSON.parse(localStorage.getItem('phoTuy_V12')) || {};
+    let lichSu = JSON.parse(localStorage.getItem('phoTuy_H12')) || [];
+    let banHienTai = null;
+    let mónĐangTách = null;
+
+  function khoiTao() { 
+    hienThiBan(); 
+    hienThiMenu(); 
+    hienThiKho(); 
+    hienThiLichSu(); 
+    renderStockStatus(); // <-- THÊM DÒNG NÀY ĐỂ HIỆN BẢNG 100/100
+}
+    function switchTab(tabId) {
+        document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        document.getElementById(tabId).classList.add('active');
+        event.currentTarget.classList.add('active');
+    }
+function luuMenu() {
+    // Lưu toàn bộ mảng MENU (bao gồm cả số đã bán soldToday) vào máy
+    localStorage.setItem('phoTuy_Menu', JSON.stringify(MENU));
+}	
+// 1. Hàm vẽ bảng đếm ngược ra màn hình
+function renderStockStatus() {
+    const displayList = document.getElementById('stock-display-list');
+    const warningBox = document.getElementById('stock-warning-box');
+    if (!displayList) return;
+
+    // 1. Cập nhật ngày tháng chuẩn dd/mm/yyyy
+    const dateEl = document.getElementById('current-date-display');
+    if (dateEl) {
+        const now = new Date();
+        const d = String(now.getDate()).padStart(2, '0');
+        const m = String(now.getMonth() + 1).padStart(2, '0');
+        const y = now.getFullYear();
+        dateEl.innerText = `${d}/${m}/${y}`;
+    }
+    
+    displayList.innerHTML = ''; 
+    let alertMsg = ""; // Gom nội dung cảnh báo
+
+    MENU.forEach((mon, index) => {
+        if (mon.ten === 'Túy Tâm' || mon.ten === 'Túy Thượng') {
+            let limit = Number(mon.limit) || 0;
+            let sold = Number(mon.soldToday) || 0;
+            let conLai = limit - sold;
+
+            let bgColor = '#4caf50'; 
+            let warningClass = ''; 
+
+            // 2. KIỂM TRA ĐIỀU KIỆN CẢNH BÁO
+            const lowTuyTam = (mon.ten === 'Túy Tâm' && conLai <= 25);
+            const lowTuyThuong = (mon.ten === 'Túy Thượng' && conLai <= 15);
+
+            if (conLai <= 0 || lowTuyTam || lowTuyThuong) {
+                bgColor = '#d32f2f'; // Nền đỏ
+                warningClass = 'is-warning'; // Nháy chữ số
+
+                // Gom nội dung cho chữ chạy
+                if (conLai <= 0) {
+    alertMsg += `🏮 Cáo lỗi: Món ${mon.ten.toUpperCase()} đã tạm hết suất phục vụ hôm nay! --- `;
+} else {
+    alertMsg += `✨ Thông báo: Món ${mon.ten} hiện chỉ còn ${conLai} suất cuối cùng trong ngày! --- `;
+}
+            }
+
+            displayList.innerHTML += `
+                <div class="stock-item-row" style="display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-bottom:1px solid #eee; font-weight:bold; font-size:15px;">
+                    <span style="color: #333;">🍜 ${mon.ten}</span>
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <span style="background: ${bgColor}; color:white; padding:3px 15px; border-radius:20px; font-size:12px; min-width:100px; text-align:center;">
+                            <span class="number-fall">
+                                <span class="${warningClass}">${conLai}</span>
+                            </span> 
+                            / ${limit}
+                        </span>
+                        <button class="btn-plus-stock" onclick="congLaiSuat(${index})">+</button>
+                    </div>
+                </div>`;
+        }
+    });
+
+    // 3. XỬ LÝ HIỂN THỊ CHỮ CHẠY
+    if (alertMsg !== "" && warningBox) {
+        warningBox.style.display = "block";
+        warningBox.innerHTML = `<span class="stock-alert-text">${alertMsg}</span>`;
+    } else if (warningBox) {
+        warningBox.style.display = "none";
+    }
+}
+let hienThiCanhBaoLienTuc = false;
+
+function kiemTraVaHienThiCanhBao() {
+    const warningBox = document.getElementById('stock-warning-box');
+    if (!warningBox) return;
+
+    let alertMsg = "";
+    MENU.forEach(mon => {
+        if (mon.ten === 'Túy Tâm' || mon.ten === 'Túy Thượng') {
+            let conLai = (Number(mon.limit) || 0) - (Number(mon.soldToday) || 0);
+            
+            if (conLai <= 0) {
+                // Nội dung khi hết hàng
+                alertMsg += `🏮 Cáo lỗi: Món ${mon.ten.toUpperCase()} đã tạm hết suất phục vụ hôm nay! --- `;
+            } else if ((mon.ten === 'Túy Tâm' && conLai <= 25) || (mon.ten === 'Túy Thượng' && conLai <= 15)) {
+                // Nội dung khi sắp hết
+                alertMsg += `✨ Thông báo: Món ${mon.ten} hiện chỉ còn ${conLai} suất cuối cùng trong ngày! --- `;
+            }
+        }
+    });
+
+    if (alertMsg !== "") {
+        warningBox.style.display = "block";
+        // Gán nội dung vào span để kích hoạt hiệu ứng chạy chữ
+        warningBox.innerHTML = `<span class="stock-alert-text">${alertMsg}</span>`;
+        
+        // Tự động ẩn sau khi chạy xong (khoảng 10.5 giây)
+        setTimeout(() => {
+            warningBox.style.display = "none";
+            warningBox.innerHTML = "";
+        }, 10500); 
+    }
+}
+
+// THIẾT LẬP CHU KỲ 3 PHÚT (3 * 60 * 1000 ms)
+// Bạn có thể chỉnh số 3 thành số phút bạn muốn
+const PHUT_CANH_BAO = 5; 
+setInterval(kiemTraVaHienThiCanhBao, PHUT_CANH_BAO * 60 * 1000);
+
+// Gọi lần đầu tiên khi mở trang (tùy chọn)
+setTimeout(kiemTraVaHienThiCanhBao, 2000); 
+// Gọi hàm ngay lập tức để render dữ liệu
+renderStockStatus();
+
+function congLaiSuat(index) {
+    const mon = MENU[index];
+    
+    // KIỂM TRA: Nếu số đã bán đã là 0 (đã về mốc 100/100) thì không cho giảm tiếp
+    if ((Number(mon.soldToday) || 0) <= 0) {
+        alert(`🍜 ${mon.ten} đã đạt tối đa ${mon.limit}/${mon.limit}, không thể cộng thêm nữa!`);
+        return; // Thoát hàm, không thực hiện trừ điểm
+    }
+
+    // Logic phục hồi: Giảm số đã bán để tăng số còn lại
+    mon.soldToday = (Number(mon.soldToday) || 0) - 1; 
+    
+    // Cập nhật giao diện
+    renderStockStatus();
+    if (typeof hienThiMenu === "function") hienThiMenu();
+    
+    // Lưu dữ liệu vào máy
+    if (typeof luuMenu === "function") luuMenu();
+    else localStorage.setItem('phoTuy_MenuStats', JSON.stringify(MENU));
+
+    console.log(`Đã phục hồi 1 suất cho: ${mon.ten}. Còn lại: ${mon.limit - mon.soldToday}`);
+}
+
+// ĐĂNG NHẬP HỆ THỐNG
+
+let isAdmin = false; 
+
+const ADMIN_USER = "admin";
+const ADMIN_PASS = "123456";
+
+// DANH SÁCH TÀI KHOẢN DO BẠN CẤP (Thêm nhân viên vào đây)
+const USER_LIST = {
+    "1": "1", // Tài khoản: nv01, Mật khẩu: 111
+    "nv02": "222"
+};
+
+function handleAuth() {
+    const user = document.getElementById('auth-user').value.trim();
+    const pass = document.getElementById('auth-pass').value.trim();
+    const msg = document.getElementById('auth-msg');
+    const loginBox = document.querySelector('#login-overlay > div'); // Lấy khung trắng
+
+    if (!user || !pass) {
+        msg.innerText = "Vui lòng nhập tài khoản & mật khẩu!";
+        msg.style.color = "red";
+        msg.style.display = "block";
+        return;
+    }
+
+    // Hàm xử lý khi đăng nhập đúng
+   const loginSuccess = (role) => {
+    sessionStorage.setItem("isLoggedIn", "true");
+    sessionStorage.setItem("userRole", role);
+
+    // THÊM DÒNG NÀY: Cập nhật biến toàn cục để hienThiMenu nhận diện được
+    isAdmin = (role === "leader"); 
+
+    loginBox.classList.add('fade-out-up');
+    
+    setTimeout(() => {
+        document.getElementById('login-overlay').style.display = 'none';
+        if(typeof hienThiMenu === "function") hienThiMenu();
+        if(typeof hienThiBan === "function") hienThiBan();
+    }, 400);
+};
+
+    // 1. Kiểm tra Admin (Leader)
+    if (user === ADMIN_USER && pass === ADMIN_PASS) {
+        loginSuccess("leader");
+        return;
+    }
+
+    // 2. Kiểm tra Nhân viên
+    if (USER_LIST[user] && USER_LIST[user] === pass) {
+        loginSuccess("staff");
+    } else {
+        // 3. SAI THÔNG TIN -> Kích hoạt hiệu ứng RUNG
+        msg.innerText = "Tài khoản không tồn tại hoặc sai mật khẩu!";
+        msg.style.color = "red";
+        msg.style.display = "block";
+
+        // Xóa class cũ và thêm lại để kích hoạt lại animation rung
+        loginBox.classList.remove('shake-effect');
+        void loginBox.offsetWidth; // Thủ thuật để reset animation
+        loginBox.classList.add('shake-effect');
+    }
+}
+function checkLoginStatus() {
+    if (sessionStorage.getItem("isLoggedIn") === "true") {
+        document.getElementById('login-overlay').style.display = 'none';
+        
+        // Lấy role từ storage và cập nhật vào biến isAdmin
+        const role = sessionStorage.getItem("userRole");
+        isAdmin = (role === "leader"); // QUAN TRỌNG: Gán lại quyền Admin khi tải lại trang
+
+        if (role !== "guest") {
+            const areas = ['table-grid', 'bar-grid', 'menu-list', 'tab-kho', 'tab-hoi-vien', 'tab-lich-su'];
+            areas.forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.classList.remove('readonly-mode');
+            });
+            
+            // Gọi lại hàm hiển thị menu để nút up ảnh hiện ra (nếu là leader)
+            if(typeof hienThiMenu === "function") hienThiMenu();
+        } else {
+            viewAsGuest(); 
+        }
+    }
+}
+ // --- QUẢN LÝ KHO (NHẬP TRỰC TIẾP) ---
+   function hienThiKho() {
+    const body = document.getElementById('stock-body');
+    if (!body) return;
+
+    body.innerHTML = Object.keys(KHO).map(key => {
+        const item = KHO[key];
+        
+        // 1. Kiểm tra tồn kho thấp (mặc định min = 0 nếu chưa có)
+        const isLow = item.ton <= (item.min || 0); 
+        const lowClass = isLow ? 'low-stock' : '';
+
+        return `<tr>
+            <td><strong>${item.ten}</strong></td>
+            
+            <!-- Hiển thị số lượng (nhấp nháy nếu thấp) -->
+            <td style="text-align:center">
+                <span class="${lowClass}">${item.ton.toLocaleString()}</span>
+            </td>
+
+            <!-- Ô nhập số lượng để cộng/trừ -->
+            <td>
+                <input type="number" id="inp-nhap-${key}" 
+                       style="width:55px; padding:3px; border:1px solid #ccc; border-radius:4px" 
+                       placeholder="0">
+            </td>
+            <td style="display:flex; gap:5px">
+                <button onclick="nhapKhoMoi('${key}', 'cong')" 
+                        style="background:#2e7d32; color:white; border:none; padding:4px 8px; border-radius:4px; cursor:pointer">+</button>
+                <button onclick="nhapKhoMoi('${key}', 'tru')" 
+                        style="background:#d32f2f; color:white; border:none; padding:4px 8px; border-radius:4px; cursor:pointer">-</button>
+            </td>
+
+            <!-- Ô CHỈNH MỨC CẢNH BÁO (Đây là nơi bạn chỉnh số để nó nhấp nháy) -->
+            <td>
+                <input type="number" value="${item.min || 0}" 
+                       onchange="suaNguongMin('${key}', this.value)"
+                       style="width:50px; border:1px dashed #ff5252; text-align:center; color:#ff5252; border-radius:4px">
+            </td>
+
+            <td>${item.dvt}</td>
+        </tr>`;
+    }).join('');
+
+    // 2. Lưu vào máy
+    localStorage.setItem('phoTuy_Stock', JSON.stringify(KHO));
+
+    // 3. Hiệu ứng nhấp nháy cho nút "KHO HÀNG" trên menu chính
+    const btnTabKho = document.querySelector('button[onclick*="KHO HÀNG"]'); 
+    if (btnTabKho) {
+        const hasLowStock = Object.values(KHO).some(i => i.ton <= (i.min || 0));
+        btnTabKho.style.animation = hasLowStock ? "blink-red 1.5s infinite" : "none";
+        if(hasLowStock) btnTabKho.style.color = "white"; // Đảm bảo dễ đọc khi nhấp nháy
+    }
+}
+
+// Hàm bổ trợ để lưu mức tối thiểu khi bạn gõ vào ô
+function suaNguongMin(key, val) {
+    const v = parseFloat(val);
+    if (isNaN(v)) return;
+    KHO[key].min = v;
+    hienThiKho(); // Vẽ lại để cập nhật nhấp nháy ngay lập tức
+}
+
+   function nhapKhoMoi(key, loai) {
+    const input = document.getElementById(`inp-nhap-${key}`);
+    const val = parseFloat(input.value);
+    const item = KHO[key]; // Lấy đối tượng mặt hàng
+    
+    // 1. Kiểm tra tính hợp lệ
+    if (isNaN(val) || val <= 0) return alert("Vui lòng nhập số lượng hợp lệ!");
+
+    // 2. Xác nhận trước khi thực hiện
+    const hanhDong = (loai === 'cong') ? "NHẬP THÊM" : "TRỪ BỚT";
+    const xacNhanChung = confirm(`Bạn muốn ${hanhDong} ${val} đơn vị cho "${item.ten}"?`);
+    
+    if (!xacNhanChung) return; // Nếu chọn Cancel thì dừng lại luôn
+
+    // 3. Xử lý Logic cụ thể
+    if (loai === 'cong') {
+        item.ton += val;
+    } 
+    else if (loai === 'tru') {
+        // Kiểm tra riêng nếu số lượng trừ lớn hơn tồn kho
+        if (val > item.ton) {
+            const confirmVượt = confirm(`⚠️ CẢNH BÁO: Số lượng trừ (${val}) lớn hơn tồn kho thực tế (${item.ton}). Bạn vẫn muốn tiếp tục?`);
+            if (!confirmVượt) return;
+        }
+        item.ton -= val;
+    }
+
+    // 4. Kết thúc và cập nhật
+    input.value = ''; 
+    hienThiKho();     
+}
+  function truKho(tenMon, sl) {
+    const congThuc = RECIPES[tenMon];
+    
+    // Nếu món không có trong bảng định lượng thì bỏ qua
+    if (!congThuc) {
+        console.warn(`⚠️ Món "${tenMon}" chưa được định nghĩa công thức trừ kho.`);
+        return;
+    }
+
+    // Duyệt qua từng nguyên liệu trong công thức
+    Object.keys(congThuc).forEach(nguyenLieu => {
+        const dinhLuongMoiMon = congThuc[nguyenLieu];
+        const tongTrừ = dinhLuongMoiMon * sl;
+
+        if (KHO[nguyenLieu]) {
+            KHO[nguyenLieu].ton -= tongTrừ; // Trừ kho thực tế
+            console.log(`📉 Đã trừ ${tongTrừ}${KHO[nguyenLieu].dvt} ${KHO[nguyenLieu].ten} (do bán ${sl} ${tenMon})`);
+        }
+    });
+
+    // Lưu lại trạng thái kho mới và vẽ lại bảng kho
+    localStorage.setItem('phoTuy_Stock', JSON.stringify(KHO));
+    if (typeof hienThiKho === "function") hienThiKho();
+}
+
+function hienThiBan() {
+    const grid = document.getElementById('table-grid'), 
+          bar = document.getElementById('bar-grid');
+    
+    if (!grid || !bar) return;
+    grid.innerHTML = ''; 
+    bar.innerHTML = '';
+
+    [...TABLES, ...BARS].forEach(tenBan => {
+        const data = duLieuCacBan[tenBan] || { trangThai: 'empty', items: [], khach: '' };
+        const btn = document.createElement('button');
+        
+        // Quan trọng: Thêm position relative để làm gốc tọa độ cho nút nhỏ bên trong
+        btn.className = `table-btn ${data.trangThai} ${banHienTai === tenBan ? 'active' : ''}`;
+        btn.style.position = 'relative'; 
+        
+        let statusIcon = '⭕';
+        let blinkClass = (data.trangThai !== 'empty') ? 'icon-blink' : '';
+
+        if (data.trangThai === 'ordering') statusIcon = '📝';
+        else if (data.trangThai === 'printed') statusIcon = '🧾';
+        else if (data.trangThai === 'eating') statusIcon = '😋';
+        else if (data.trangThai === 'paid') statusIcon = '💰';
+        else if (data.trangThai === 'empty') {
+            statusIcon = TABLES.includes(tenBan) ? '⭕' : '🪑'; 
+        }
+
+        // --- LOGIC NÚT ĐÃ LÊN MÓN ---
+        let servedBtnHtml = '';
+// Nút chỉ xuất hiện khi trạng thái là 'printed' (🧾)
+if (data.trangThai === 'printed') {
+    servedBtnHtml = `
+        <div class="served-confirm-btn" 
+             onclick="xacNhanPhucVu(event, '${tenBan}')">
+             ✅
+        </div>`;
+        }
+
+        btn.innerHTML = `
+            <div style="position:relative; z-index:1;">
+                <div class="${blinkClass}" style="font-size:18px; margin-bottom: 2px;">
+                    ${statusIcon}
+                </div>
+                <strong style="display:block; margin-top:2px;">${tenBan}</strong>
+                <small style="display:block; font-size:10px; margin-top:2px;">
+                    ${anSoDienThoai(data.khach) || (data.trangThai === 'empty' ? 'Trống' : 'Khách lẻ')}
+                </small>
+            </div>
+            ${servedBtnHtml}
+        `;
+
+        btn.onclick = () => chonBan(tenBan);
+
+        if (TABLES.includes(tenBan)) grid.appendChild(btn); 
+        else bar.appendChild(btn);
+    });
+}
+function xacNhanPhucVu(event, tenBan) {
+    // Ngăn chặn sự kiện click lan ra ngoài (không làm chọn bàn)
+    event.stopPropagation();
+
+    if (duLieuCacBan[tenBan]) {
+        // 1. Đổi trạng thái từ 'Đã in' (🧾) sang 'Đang ăn' (😋)
+        duLieuCacBan[tenBan].trangThai = 'eating';
+        
+        // 2. Đánh dấu đã phục vụ món xong
+        duLieuCacBan[tenBan].isServed = true; 
+
+        // 3. Cập nhật giao diện ngay lập tức
+        hienThiBan();
+        
+        // 4. (Tùy chọn) Lưu vào localStorage để không bị mất khi F5
+        // luuDuLieu(); 
+    }
+}
+
+function initPulseEffect() {
+    const canvases = document.querySelectorAll('.pulse-canvas');
+    canvases.forEach(canvas => {
+        const ctx = canvas.getContext('2d');
+        const status = canvas.getAttribute('data-status');
+        
+        // Màu sắc: Cam cho Ordering, Đỏ/Hồng cho các trạng thái khác (Eating, Paid...)
+        const color = (status === 'ordering') ? '255, 152, 0' : '233, 30, 99';
+        
+        // Gán kích thước vẽ thực tế (Pixel) khớp với kích thước hiển thị (CSS)
+        let w = canvas.width = canvas.offsetWidth;
+        let h = canvas.height = canvas.offsetHeight;
+        
+        let r = 5;
+        let opacity = 0.6;
+
+        function animate() {
+            // Dừng vẽ nếu bàn đã bị render lại hoặc xóa khỏi màn hình
+            if (!document.body.contains(canvas)) return;
+
+            ctx.clearRect(0, 0, w, h);
+            
+            ctx.beginPath();
+            ctx.arc(w / 2, h / 2, r, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(${color}, ${opacity})`;
+            ctx.lineWidth = 3; // Độ dày nét vẽ
+            ctx.stroke();
+
+            r += 0.8;       // Tốc độ lan tỏa
+            opacity -= 0.01; // Mờ dần
+
+            if (opacity <= 0) {
+                r = 5;
+                opacity = 0.6;
+            }
+
+            requestAnimationFrame(animate);
+        }
+        animate();
+    });
+}
+function anSoDienThoai(vanBan) {
+    if (!vanBan) return vanBan;
+    // Tìm chuỗi 10 chữ số và thay thế 5 số cuối bằng dấu *
+    return vanBan.replace(/(\d{5})\d{5}/g, '$1*****');
+}
+function hienThiMenu() {
+    const container = document.getElementById('menu-list');
+    if (!container) return;
+
+    container.innerHTML = MENU.map((mon, index) => {
+        if ((mon.loai || 'don') !== tabMenuHienTai) return '';
+
+        let limit = Number(mon.limit) || 0;
+        let sold = Number(mon.soldToday) || 0;
+        let conLai = limit - sold;
+        let isHet = conLai <= 0;
+
+        // Logic kiểm tra quyền Admin để thực hiện up ảnh
+        const clickAction = isAdmin ? `document.getElementById('file-input-${index}').click()` : '';
+        const cursorStyle = isAdmin ? 'pointer' : 'default';
+
+        // --- 1. XỬ LÝ TÊN LOẠI & MÔ TẢ CHỮ CHẠY ---
+        let moTaHienThi = "";
+        let tenLoai = ""; 
+
+        if (mon.ten === 'Túy Tâm') {
+            tenLoai = "Phở thường";
+            moTaHienThi = `<div class="scroll-container"><div class="scroll-text">Nước dùng thanh ngọt, thịt bò tươi thơm ngon, đậm đà vị truyền thống ✨</div></div>`;
+        } else if (mon.ten === 'Túy Thượng') {
+            tenLoai = "Phở đặc biệt";
+            moTaHienThi = `<div class="scroll-container"><div class="scroll-text">Thưởng thức tinh túy từ phần thịt lõi rùa quý hiếm, mềm tan trong thực quản 💎</div></div>`;
+        } else if (mon.ten === 'Túy Long Hỏa Châu') {
+            tenLoai = "Trứng chần";
+            moTaHienThi = `<div class="scroll-container"><div class="scroll-text">Trứng gà tươi chần trong nước dùng thanh ngọt, điểm xuyết hành lá xanh mướt ✨</div></div>`;
+        } else if (mon.ten === 'Túy Long Tiềm Thủy') {
+            tenLoai = "Trứng hấp";
+            moTaHienThi = `<div class="scroll-container"><div class="scroll-text">Ngâm trong nước cốt sá sùng quý giá, hấp cách thủy chuẩn nhiệt độ lưu giữ tinh hoa 🥚</div></div>`;
+        } else if (mon.ten === 'Quẩy') {
+            moTaHienThi = `<div style="font-size: 11px; color: #666;">Giòn rụm, thơm ngon</div>`;
+        }
+        else if (mon.loai === 'combo') {
+            let slogan = mon.ten.includes('Thượng') ? 'Bậc quân tử thưởng thức tinh hoa ✨' : 
+                         (mon.ten.includes('Tâm') ? 'Năng lượng cho ngày mới ☀️' : 'Chiêu đãi bậc Đế Vương 👑');
+            let sColor = mon.ten.includes('Thượng') ? '#e65100' : (mon.ten.includes('Tâm') ? '#2e7d32' : '#d32f2f');
+            
+            moTaHienThi = `
+                <div style="font-size: 11px; color: #666;">${mon.desc}</div>
+                <div class="scroll-container">
+                    <div class="scroll-text" style="color: ${sColor} !important; font-weight: bold;">${slogan}</div>
+                </div>`;
+        }
+
+        const laMauDo = (mon.ten === 'Túy Thượng' || mon.ten === 'Túy Long Tiềm Thủy');
+        const mauNhanGia = laMauDo ? '#d32f2f' : '#000000';
+
+        return `
+     <div class="menu-item ${mon.loai === 'combo' ? 'combo-neon-glow' : 'single-neon-glow'}" 
+         style="display: flex; align-items: center; gap: 12px; padding: 12px; margin-bottom: 12px; position: relative;
+         ${isHet ? 'opacity: 0.5;' : ''}">
+        
+        <!-- Ảnh món ăn: Chỉ Admin mới có cursor pointer và kích hoạt được click -->
+        <div class="img-wrap" onclick="${clickAction}" 
+             style="width: 70px; height: 70px; flex-shrink: 0; position: relative; cursor: ${cursorStyle}; z-index: 2; overflow: hidden; border-radius: 8px;">
+            <img id="img-render-${index}" class="img-zoom" 
+                 src="${mon.img || 'https://placeholder.com'}" 
+                 style="width: 100%; height: 100%; object-fit: cover; transition: 0.4s;">
+            
+            <!-- Chỉ hiện input file nếu là Admin -->
+            ${isAdmin ? `<input type="file" id="file-input-${index}" style="display:none" accept="image/*" onchange="xuLyDoiAnh(event, ${index})">` : ''}
+        </div>
+
+        <div class="menu-info" style="flex: 1; min-width: 0; z-index: 2;"> 
+            <div style="font-weight: bold; font-size: 14px; color: #333; display: flex; align-items: baseline; gap: 5px; flex-wrap: wrap;">
+                ${mon.ten} 
+                ${tenLoai ? `<span style="font-size: 10px; color: #888; font-weight: normal;">(${tenLoai})</span>` : ''}
+                ${mon.loai === 'combo' ? '<span style="font-size:12px">🔥</span>' : ''}
+            </div>
+            
+            ${moTaHienThi} 
+            
+            <div style="margin-top: 4px;">
+                <span class="price-tag price-highlight" data-price="${mon.gia}" 
+                      style="font-size: 12px; padding: 2px 8px; color: ${mauNhanGia} !important; font-weight: bold;">
+                    0đ
+                </span>
+            </div>
+        </div>
+
+       <button class="btn-add-permanent" onclick="themMon(${index})" ${isHet ? 'disabled' : ''} 
+        style="position: absolute; bottom: 8px; right: 8px; z-index: 10; border: none; 
+        width: 26px; height: 26px; display: flex; align-items: center; justify-content: center;
+        border-radius: 50%; font-weight: bold; cursor: pointer; font-size: 16px; color: white;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.2); 
+        ${isHet ? "background: #ccc;" : (tabMenuHienTai === 'don' ? "background: #2e7d32;" : "background: #e65100;")} 
+        opacity: 1 !important; visibility: visible !important;">
+            ${isHet ? "✕" : "+"}
+        </button>
+    </div>`;
+
+    }).join('');
+
+    setTimeout(() => { hiệuỨngSốChạy(); }, 100); 
+}
+
+
+function chuyenTabMenu(loai) {
+    tabMenuHienTai = loai;
+    
+    const btnDon = document.getElementById('btn-tab-don');
+    const btnCombo = document.getElementById('btn-tab-combo');
+
+    if (loai === 'don') {
+        // Nút Đơn xanh lá, nút Combo trắng
+        btnDon.style.background = "#2e7d32"; btnDon.style.color = "white";
+        btnDon.style.boxShadow = "0 4px 10px rgba(46,125,50,0.2)";
+        btnCombo.style.background = "white"; btnCombo.style.color = "#666";
+        btnCombo.style.boxShadow = "none";
+    } else {
+        // Nút Combo cam, nút Đơn trắng
+        btnCombo.style.background = "#e65100"; btnCombo.style.color = "white";
+        btnCombo.style.boxShadow = "0 4px 10px rgba(230,81,0,0.2)";
+        btnDon.style.background = "white"; btnDon.style.color = "#666";
+        btnDon.style.boxShadow = "none";
+    }
+
+    hienThiMenu(); // Vẽ lại danh sách món
+}
+function xuLyDoiAnh(event, index) {
+    const file = event.target.files[0]; // Lấy file ảnh
+    if (file) {
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            const hinhAnhBase64 = e.target.result;
+
+            // 1. Cập nhật ảnh lên màn hình ngay lập tức
+            const imgElement = document.getElementById(`img-render-${index}`);
+            if (imgElement) imgElement.src = hinhAnhBase64;
+            
+            // 2. Cập nhật vào mảng MENU đang chạy
+            MENU[index].img = hinhAnhBase64;
+            
+            // 3. QUAN TRỌNG NHẤT: Lưu lại toàn bộ MENU vào bộ nhớ máy
+            // Thiếu dòng này thì F5 sẽ bị mất ảnh
+            localStorage.setItem('phoTuyMenu', JSON.stringify(MENU));
+            
+            console.log("Đã lưu vĩnh viễn ảnh cho món: " + MENU[index].ten);
+        };
+        reader.readAsDataURL(file);
+    }
+}
+
+// Gọi hàm này sau khi vẽ xong giao diện
+function hiệuỨngSốChạy() {
+    document.querySelectorAll('.price-tag').forEach(el => {
+        // Lấy giá trị gốc từ data-price
+        const giáCuối = parseInt(el.getAttribute('data-price'));
+        if (isNaN(giáCuối) || giáCuối === 0) {
+            // Nếu là quà tặng (0đ) thì hiển thị luôn
+            el.innerText = "0đ";
+            return;
+        }
+
+        let giáChạy = 0;
+        const duration = 800; // Thời gian chạy (ms)
+        const intervalTime = 30; 
+        const steps = duration / intervalTime;
+        const stepValue = giáCuối / steps;
+
+        // Xóa interval cũ nếu có để tránh chạy chồng lên nhau
+        if (el.timer) clearInterval(el.timer);
+
+        el.timer = setInterval(() => {
+            giáChạy += stepValue;
+            if (giáChạy >= giáCuối) {
+                el.innerText = giáCuối.toLocaleString() + "đ";
+                clearInterval(el.timer);
+            } else {
+                el.innerText = Math.floor(giáChạy).toLocaleString() + "đ";
+            }
+        }, intervalTime);
+    });
+}
+
+
+function uploadAnhMon(event, index) {
+    const file = event.target.files[0];
+    if (file) {
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            const dataUrl = e.target.result;
+            
+            // 1. Cập nhật vào mảng MENU hiện tại
+            MENU[index].img = dataUrl;
+            
+            // 2. Cập nhật ảnh hiển thị ngay lập tức
+            document.getElementById(`img-render-${index}`).src = dataUrl;
+            
+            // 3. (Quan trọng) Lưu vào localStorage để không bị mất khi F5 trang
+            localStorage.setItem('LuuKhoMenu', JSON.stringify(MENU));
+            
+            console.log("Đã cập nhật ảnh cho món:", MENU[index].ten);
+        };
+        reader.readAsDataURL(file);
+    }
+}
+function kiemTraSinhNhatHomNay() {
+    const allMembers = JSON.parse(localStorage.getItem('phoTuyMembers')) || [];
+    const alertBox = document.getElementById('birthday-alert');
+    const textBox = document.getElementById('birthday-text');
+
+    // Cấu hình thời gian
+    const THOIGIAN_HIEN = 20000; // 20 giây (để chữ kịp chạy hết màn hình)
+    const THOIGIAN_NGHI = 5 * 60 * 1000; // 5 phút nghỉ (300.000 ms)
+
+    function thucThiVongLap() {
+        if (allMembers.length === 0) return;
+
+        const now = new Date();
+        const currentDay = now.getDate();
+        const currentMonth = now.getMonth() + 1;
+
+        const dsSinhNhat = allMembers.filter(kh => {
+            if (!kh.ngaysinh) return false;
+            const parts = kh.ngaysinh.split('-'); 
+            const birthDay = parseInt(parts[2]);
+            const birthMonth = parseInt(parts[1]);
+            return birthDay === currentDay && birthMonth === currentMonth;
+        });
+
+        if (dsSinhNhat.length > 0) {
+            const title = `🎂 CHÚC MỪNG SINH NHẬT HÔM NAY (${currentDay}/${currentMonth}): `;
+            const names = dsSinhNhat.map(kh => `<span class="highlight-name">${kh.ten}</span>`).join(" --- ");
+            const footer = ` --- 🎉 PHỞ TÚY 11h CHÚC QUÝ KHÁCH VẠN SỰ NHƯ Ý 🎉 --- `;
+            
+            textBox.innerHTML = title + names + footer;
+            
+            // 1. HIỆN thông báo
+            alertBox.style.display = 'block';
+
+            // 2. Sau khi hiện đủ thời gian (20 giây), thì ẨN đi
+            setTimeout(() => {
+                alertBox.style.display = 'none';
+
+                // 3. Sau khi ẩn, đợi tiếp 5 phút rồi mới gọi lại hàm này để hiện tiếp
+                console.log("Sẽ hiện lại sau 5 phút nữa...");
+                setTimeout(thucThiVongLap, THOIGIAN_NGHI);
+            }, THOIGIAN_HIEN);
+
+        } else {
+            // Nếu hôm nay không có ai sinh nhật, ẩn đi hoàn toàn
+            alertBox.style.display = 'none';
+        }
+    }
+
+    // Bắt đầu chạy vòng lặp đầu tiên
+    thucThiVongLap();
+}
+
+// Gọi hàm ngay khi load trang (đợi 1s cho ổn định)
+setTimeout(kiemTraSinhNhatHomNay, 1000);
+
+
+
+function updateClock() {
+    const now = new Date();
+    
+    // Ngày tháng kiểu: 01/04/2026
+    const d = now.getDate().toString().padStart(2, '0');
+    const m = (now.getMonth() + 1).toString().padStart(2, '0');
+    const y = now.getFullYear();
+    document.getElementById('clock-date').innerText = `📅 ${d}/${m}/${y}`;
+
+    // Giờ kiểu: 14:30:05 (Dấu : nhấp nháy)
+    const hh = now.getHours().toString().padStart(2, '0');
+    const mm = now.getMinutes().toString().padStart(2, '0');
+    const ss = now.getSeconds().toString().padStart(2, '0');
+    const blink = '<span class="clock-blink">:</span>';
+    
+    document.getElementById('clock-time').innerHTML = hh + blink + mm + blink + ss;
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+function dongBoMauSacSelected() {
+    const displayElement = document.getElementById('current-focus');
+    if (!displayElement || !banHienTai) return;
+
+    const d = duLieuCacBan[banHienTai];
+    const trangThai = d ? d.trangThai : 'empty';
+
+    // Thiết lập style cơ bản
+    displayElement.style.color = "white";
+    displayElement.style.fontWeight = "bold";
+    displayElement.style.transition = "all 0.3s"; // Hiệu ứng đổi màu mượt
+
+    // Đổi màu theo trạng thái (Khớp với các nút bàn của bạn)
+    switch (trangThai) {
+        case 'ordering':
+            displayElement.style.backgroundColor = "#FFC1CC"; // hồng
+            break;
+        case 'eating':
+            displayElement.style.backgroundColor = "#ff9800"; // Vàng đậm
+            break;
+        case 'printed':
+            displayElement.style.backgroundColor = "#ff9800"; // Đỏ cam (Đã in)
+            break;
+        case 'paid':
+            displayElement.style.backgroundColor = "#4caf50"; // Xanh lá (Đã thanh toán)
+            break;
+        default:
+            displayElement.style.backgroundColor = "#bcf5de"; // đỏ (Trống)
+            displayElement.style.color = "#333";
+    }
+}
+
+ function chonBan(tenBan) {
+    banHienTai = tenBan;
+    document.getElementById('current-focus').innerText = "Đang chọn: " + tenBan;
+    
+    // Gọi hàm đồng bộ màu sắc
+    dongBoMauSacSelected();
+
+    const inputKhach = document.getElementById('cust-name-input');
+    if (inputKhach) {
+        inputKhach.value = duLieuCacBan[tenBan]?.khach || "";
+        inputKhach.style.borderColor = "#ddd"; 
+        inputKhach.style.backgroundColor = "#fff";
+    }
+    
+    capNhatDonHang(); 
+    hienThiBan();
+}
+
+
+
+function themMon(index) {
+    if (!banHienTai) return alert("Vui lòng chọn bàn!");
+    if (!duLieuCacBan[banHienTai]) duLieuCacBan[banHienTai] = { trangThai: 'ordering', items: [], khach: '' };
+
+    const d = duLieuCacBan[banHienTai];
+    const monDangBam = MENU[index]; 
+
+    // 1. KIỂM TRA HẾT HÀNG (Áp dụng cho cả món đơn và Combo)
+    // Nếu món có giới hạn (limit > 0) thì phải kiểm tra
+    if (monDangBam.limit > 0) {
+        let conLai = (Number(monDangBam.limit) || 0) - (Number(monDangBam.soldToday) || 0);
+        if (conLai <= 0) return alert(`❌ HẾT HÀNG: [${monDangBam.ten.toUpperCase()}] đã hết suất phục vụ!`);
+    }
+
+    // 2. LOGIC TÍCH ĐIỂM HỘI VIÊN
+    // Kiểm tra món đơn hoặc Combo có chứa từ khóa tương ứng
+    const laTuyTam = monDangBam.ten.includes("Túy Tâm") || monDangBam.ten.includes("Tâm Châu");
+    const laTuyThuong = monDangBam.ten.includes("Túy Thượng") || monDangBam.ten.includes("Thượng Thủy") || monDangBam.ten.includes("Song Long");
+
+    if (laTuyTam || laTuyThuong) {
+        let dsHoiVien = JSON.parse(localStorage.getItem('phoTuyMembers')) || [];
+        let kh = dsHoiVien.find(h => d.khach && d.khach.toString().includes(h.sdt));
+
+        if (kh) {
+            let diemTam = (parseInt(kh.diemTam) || 0);
+            let diemThuong = (parseInt(kh.diemThuong) || 0);
+
+            // Tích điểm: Riêng Combo Song Long tính 2 điểm Thượng, các món khác tính 1 điểm
+            if (monDangBam.ten.includes("Song Long")) {
+                diemThuong += 2;
+            } else if (laTuyThuong) {
+                diemThuong += 1;
+            } else if (laTuyTam) {
+                diemTam += 1;
+            }
+
+            kh.diemTam = diemTam;
+            kh.diemThuong = diemThuong;
+            let tongDiem = diemTam + diemThuong;
+
+            // --- MỐC 5: TẶNG TRỨNG ---
+            // Dùng >= 5 để tránh lỗi nếu điểm nhảy vọt qua mốc 5 (do ăn combo Song Long)
+            if (tongDiem >= 5 && !kh.daNhanTrung) {
+                if (typeof banPhaoHoa === "function") banPhaoHoa();
+                d.items.push({ 
+                    ten: "Túy Long Hỏa Châu", 
+                    gia: 0, sl: 1, id: Date.now() + 55, 
+                    isReward: true, note: "Quà tặng mốc 5 bát" 
+                });
+                kh.daNhanTrung = true;
+                alert(`🎯 MỐC 5 BÁT: Khách ${kh.ten} được tặng 1 Trứng chần!`);
+            }
+
+            // --- MỐC 10: CHỐT LOẠI QUÀ ---
+            if (tongDiem >= 10 && !kh.loaiQuaPho) {
+                kh.loaiQuaPho = (diemThuong >= diemTam) ? "UPGRADE_FREE" : "UPGRADE_PRICE";
+                let thongBao = kh.loaiQuaPho === "UPGRADE_FREE" ? "Bát thứ 11 sẽ MIỄN PHÍ!" : "Bát thứ 11 sẽ được NÂNG CẤP (50k)!";
+                alert(`🎊 ĐỦ 10 BÁT: ${thongBao}`);
+            }
+
+            // --- MỐC 11: NHẬN ƯU ĐÃI ---
+            if (tongDiem >= 11) {
+                if (typeof banPhaoHoa === "function") banPhaoHoa();
+                let giaUuDai = (kh.loaiQuaPho === "UPGRADE_FREE") ? 0 : 50000;
+                let tenQua = (kh.loaiQuaPho === "UPGRADE_FREE") ? "Túy Thượng (FREE)" : "Túy Thượng (Nâng cấp 50k)";
+
+                d.items.push({ 
+                    ten: tenQua, gia: giaUuDai, sl: 1, 
+                    id: Date.now() + 111, isReward: true, note: "Ưu đãi bát thứ 11" 
+                });
+
+                kh.diemTam = 0; kh.diemThuong = 0; kh.loaiQuaPho = null; kh.daNhanTrung = false; 
+                alert(`🎁 CHÚC MỪNG: Khách ${kh.ten} đã nhận ưu đãi bát 11!`);
+            }
+
+            localStorage.setItem('phoTuyMembers', JSON.stringify(dsHoiVien));
+            if (typeof hienThiHoiVien === "function") hienThiHoiVien();
+        }
+    }
+
+    // 3. THÊM MÓN VÀO GIỎ HÀNG (Áp dụng chung cho Đơn và Combo)
+    // Tách biệt món quà tặng và món bán để không cộng dồn sl vào nhau
+    const itemTonTai = d.items.find(i => i.ten === monDangBam.ten && i.note === "" && !i.isReward);
+    
+    if (itemTonTai) { 
+        itemTonTai.sl += 1; 
+    } else { 
+        // Khi thêm Combo, copy toàn bộ thuộc tính món từ MENU
+        d.items.push({ ...monDangBam, sl: 1, note: "", id: Date.now() }); 
+    }
+
+    if(d.trangThai === 'empty' || d.trangThai === 'paid') d.trangThai = 'ordering';
+    
+    luu(); 
+    capNhatDonHang(); 
+    hienThiBan();
+}
+
+function viewAsGuest() {
+    sessionStorage.setItem("isLoggedIn", "true");
+    sessionStorage.setItem("userRole", "guest");
+    document.getElementById('login-overlay').style.display = 'none';
+
+    // KHÓA TOÀN BỘ APP BẰNG 1 DÒNG DUY NHẤT
+    // Hãy tìm cái class bao quanh toàn bộ giao diện của bạn (ví dụ: main-layout)
+    const mainApp = document.querySelector('.main-layout'); 
+    if (mainApp) {
+        mainApp.classList.add('guest-lock');
+    }
+
+    alert("Hệ thống đang ở chế độ CHỈ XEM (Đã khóa toàn bộ chức năng)");
+}
+function capNhatDonHang() {
+    const list = document.getElementById('order-list');
+    // Đảm bảo data luôn có đủ cấu trúc để không lỗi
+    const data = duLieuCacBan[banHienTai] || { items: [], trangThai: 'empty', voucher: null };
+
+    // 1. Vẽ danh sách món ăn
+    list.innerHTML = data.items.map(item => {
+        const canGift = item.ten.includes('Quẩy') || item.ten.includes('Túy Long');
+        const hienThiGia = item.gia === 0 ? 
+            '<span style="color:#e91e63; font-weight:bold; font-size:14px;">0đ</span>' : 
+            `${(item.gia * item.sl).toLocaleString()}đ`;
+
+        return `
+            <div class="item-row" style="${item.gia === 0 ? 'background: #fff5f8;' : ''}">
+                <div class="item-header" style="display: flex; justify-content: space-between; align-items: center;">
+                    <div>
+                        <strong style="display: block;">${item.ten}</strong> 
+                        ${item.desc ? `<div style="font-size: 10px; color: #888; font-style: italic; margin-top: 2px;">(${item.desc})</div>` : ''}
+                        ${item.sl > 1 ? `<span class="qty-badge">x${item.sl}</span>` : ''}
+                        ${item.gia === 0 ? '<span style="color:#e91e63; font-size:10px; font-weight:bold;"> (QUÀ TẶNG)</span>' : ''}
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 5px;">
+                        <span>${hienThiGia}</span> 
+                        <button class="btn-remove" onclick="xoaMon(${item.id})" style="background:#ff5252; color:white; border:none; border-radius:4px; padding:2px 6px; cursor:pointer;">X</button>
+                        ${(canGift && item.gia > 0) ? `
+    <button class="btn-gift" 
+            onclick="tangRiengLe(${item.id})" 
+            style="background: none; 
+                   border: none; 
+                   outline: none; 
+                   cursor: pointer; 
+                   font-size: 16px; 
+                   padding: 0 5px;">
+        ⭐
+    </button>` : ''}
+                    </div>
+                </div>
+                ${(item.ten.includes('Túy Tâm') || item.ten.includes('Túy Thượng') || item.ten.includes('Combo')) ? 
+                    `<input class="note-input" value="${item.note || ''}" onchange="suaNote(${item.id}, this.value)" style="width: 100%; margin-top: 5px; padding: 5px; border: 1px dashed #ccc; border-radius: 4px; font-size: 11px;">` 
+                : ''}
+            </div>`;
+    }).join('');
+
+    // 2. Logic tính tiền (Bao gồm Voucher)
+    const sub = data.items.reduce((s, i) => s + (i.gia * i.sl), 0);
+    
+    let phanTramGiam = 0;
+    const v = data.voucher;
+    if (v === 'tuytam') phanTramGiam = 5;
+    else if (v === 'tuythuong') phanTramGiam = 10;
+    else if (v === 'photuy11') phanTramGiam = 15;
+
+    const tienGiam = Math.round(sub * (phanTramGiam / 100));
+    const sauGiam = sub - tienGiam;
+    const tax = Math.round(sauGiam * 0.02);
+    const total = sauGiam + tax;
+
+    // 3. Hiển thị lên UI (Sử dụng Optional Chaining ?. để tránh lỗi làm mất nút)
+    const setInnerText = (id, val) => {
+        const el = document.getElementById(id);
+        if (el) el.innerText = val;
+    };
+
+    setInnerText('subtotal-view', sub.toLocaleString());
+    setInnerText('discount-view', tienGiam.toLocaleString());
+    setInnerText('voucher-name-label', v ? `(${v.toUpperCase()})` : "(Không)");
+    setInnerText('tax-view', tax.toLocaleString());
+    setInnerText('total-view', total.toLocaleString());
+
+const qrArea = document.getElementById('qr-payment-area');
+if (qrArea) {
+    if (total > 0) {
+        const nganHang = "VCB"; 
+        const soTK = "0341006947869"; 
+        const tenChuTK = "CHU QUAN PHO TUY"; // Có thể thay bằng tên bạn (không dấu)
+        
+        // --- SỬA LẠI LINK CHUẨN Ở DÒNG DƯỚI ĐÂY ---
+        const linkQR = `https://vietqr.io{nganHang}-${soTK}-compact2.jpg?amount=${total}&addInfo=Ban%20${banHienTai}&accountName=${tenChuTK}`;
+        
+        qrArea.innerHTML = `<img src="${linkQR}" 
+                                 onclick="phongToQR('${linkQR}')" 
+                                 style="width: 85px; height: 85px; object-fit: contain; cursor: pointer; display: block; border: 1px solid #eee; border-radius: 4px;" 
+                                 onerror="this.src='https://placeholder.com'">`;
+    } else {
+        qrArea.innerHTML = '';
+    }
+}
+const focusBtn = document.getElementById('current-focus');
+    if (focusBtn) {
+        // 1. Xóa các class trạng thái cũ
+        focusBtn.classList.remove('focus-glow', 'ordering', 'printed', 'eating', 'paid');
+        
+        // 2. Kiểm tra dữ liệu bàn hiện tại
+        const status = data.trangThai;
+        
+        if (status && status !== 'empty') {
+            // 3. Thêm class hiệu ứng và màu sắc
+            focusBtn.classList.add('focus-glow', status);
+            focusBtn.style.color = '#333'; // Đổi chữ sang màu tối cho dễ nhìn
+            focusBtn.innerHTML = `<span style="position:relative; z-index:1;">📍 Đang chọn: ${banHienTai}</span>`;
+        } else {
+            // 4. Nếu bàn trống thì trả về màu mặc định
+            focusBtn.style.background = '#f8f9fa';
+            focusBtn.style.color = '#333';
+            focusBtn.innerHTML = banHienTai ? `📍 Bàn: ${banHienTai}` : "Chọn Bàn";
+        }
+    }
+    // 4. HIỂN THỊ NÚT THEO THỨ TỰ NGHIỆP VỤ
+    const p = document.getElementById('step-print'); // In hóa đơn
+    const y = document.getElementById('step-pay');   // Thanh toán
+    const c = document.getElementById('step-clear'); // Dọn bàn
+    const ex = document.getElementById('extra-actions'); // Khung chứa nút
+
+    // Ẩn tất cả trước khi kiểm tra trạng thái
+    if (p) p.style.display = 'none';
+    if (y) y.style.display = 'none';
+    if (c) c.style.display = 'none';
+    if (ex) ex.style.display = 'none';
+
+    // Chỉ hiện nút khi có món trong danh sách
+   if (data.items.length > 0 && ex) {
+    ex.style.display = 'grid';
+
+    if (data.trangThai === 'ordering') {
+        // Bước 1: Đang gọi món -> Hiện nút IN HÓA ĐƠN
+        if (p) p.style.display = 'block';
+    } 
+    // SỬA DÒNG NÀY: Thêm điều kiện 'eating' vào chung với 'printed'
+    else if (data.trangThai === 'printed' || data.trangThai === 'eating') {
+        // Bước 2: Đã in hoặc Đang ăn -> Hiện nút THANH TOÁN
+        if (y) y.style.display = 'block';
+    } 
+    else if (data.trangThai === 'paid') {
+        // Bước 3: Đã thanh toán -> Hiện nút DỌN BÀN
+        if (c) c.style.display = 'block';
+    }
+}
+}
+function apDungVoucher() {
+    const select = document.getElementById('voucher-input');
+    const code = select.value;
+
+    if (!code) {
+        alert("Vui lòng chọn một mã giảm giá từ danh sách!");
+        return;
+    }
+
+    // Gán mã voucher vào dữ liệu bàn hiện tại
+    duLieuCacBan[banHienTai].voucher = code;
+    
+    // Hiệu ứng pháo hoa chúc mừng thành công (vì đã dùng voucher xịn)
+    if (typeof banPhaoHoa === 'function') banPhaoHoa();
+
+    luu();           // Lưu vào LocalStorage để F5 không mất
+    capNhatDonHang(); // Tính toán lại tiền và hiển thị
+}
+
+function xoaVoucher() {
+    if (duLieuCacBan[banHienTai].voucher) {
+        duLieuCacBan[banHienTai].voucher = null;
+        document.getElementById('voucher-input').selectedIndex = 0; // Đưa select về mặc định
+        luu();
+        capNhatDonHang();
+    }
+}
+function tangRiengLe(itemId) {
+    if (!banHienTai) return;
+    const d = duLieuCacBan[banHienTai];
+    const item = d.items.find(i => i.id === itemId);
+
+    if (item && confirm(`Xác nhận TẶNG MIỄN PHÍ món "${item.ten}" này?`)) {
+        item.gia = 0; // Đưa giá về 0
+        item.isReward = true; // Đánh dấu là quà tặng để không tính điểm hội viên
+        item.note = (item.note || "") + " (Tặng riêng)";
+        
+        // Hiệu ứng pháo hoa nhỏ
+        if (typeof banPhaoHoa === "function") banPhaoHoa();
+
+        luu();
+        capNhatDonHang();
+    }
+}
+
+let countClick = 0;
+let lastClick = 0;
+
+// Tìm đúng thẻ h2 của bạn (Phở Túy 11)
+const brandBtn = document.getElementById('brand-title'); // Hãy chắc chắn HTML của bạn có id="brand-title"
+
+if (brandBtn) {
+    brandBtn.onclick = function() {
+        const now = Date.now();
+        if (now - lastClick > 1500) countClick = 0; // Nếu bấm quá chậm (sau 1.5s) thì đếm lại
+
+        countClick++;
+        lastClick = now;
+        
+        console.log("Số lần bấm:", countClick); // Xem trong F12 xem số có nhảy không
+
+        if (countClick === 5) {
+            isAdmin = true; // Kích hoạt quyền
+            sessionStorage.setItem("userRole", "leader");
+            
+            alert("🛡️ Đã mở quyền Admin! Bây giờ bạn hãy thử nhấn vào ảnh món ăn.");
+            
+            // QUAN TRỌNG: Phải gọi lại hàm này để nó vẽ lại Menu với các nút up ảnh mới
+            hienThiMenu(); 
+            
+            countClick = 0;
+        }
+    };
+} else {
+    console.error("Không tìm thấy thẻ có ID 'brand-title'!");
+}
+
+    function xoaMon(id) {
+    const d = duLieuCacBan[banHienTai];
+    const item = d.items.find(i => i.id === id);
+    if (!item) return;
+
+    if (confirm(`Bạn có chắc chắn muốn xóa "${item.ten}" không?`)) {
+        // --- LOGIC TRỪ ĐIỂM HỘI VIÊN ---
+        // Chỉ trừ điểm nếu là bát Phở thường (không phải bát Quà tặng isReward)
+        if ((item.ten === "Túy Tâm" || item.ten === "Túy Thượng") && !item.isReward) {
+            let dsHoiVien = JSON.parse(localStorage.getItem('phoTuyMembers')) || [];
+            let kh = dsHoiVien.find(h => d.khach && d.khach.includes(h.sdt));
+
+            if (kh) {
+                // Trừ 1 điểm của loại tương ứng (đảm bảo không trừ xuống dưới 0)
+                if (item.ten === "Túy Tâm") {
+                    kh.diemTam = Math.max(0, (parseInt(kh.diemTam) || 0) - 1);
+                } else if (item.ten === "Túy Thượng") {
+                    kh.diemThuong = Math.max(0, (parseInt(kh.diemThuong) || 0) - 1);
+                }
+
+                // Nếu vừa xóa bát làm mất mốc 5 trứng, reset flag daNhanTrung
+                let tongSauXoa = (parseInt(kh.diemTam) || 0) + (parseInt(kh.diemThuong) || 0);
+                if (tongSauXoa < 5) kh.daNhanTrung = false;
+                
+                // Nếu xóa bát khiến điểm dưới 10, reset quà tặng bát 11
+                if (tongSauXoa < 10) {
+                    kh.loaiQuaPho = null;
+                    kh.coQuaPho = false;
+                }
+
+                // Lưu lại Storage và cập nhật UI
+                localStorage.setItem('phoTuyMembers', JSON.stringify(dsHoiVien));
+                listHoiVien = dsHoiVien;
+                if (typeof hienThiHoiVien === "function") hienThiHoiVien();
+            }
+        }
+
+        // --- THỰC HIỆN XÓA MÓN KHỎI ĐƠN HÀNG ---
+        if (item.sl > 1) {
+            item.sl -= 1;
+        } else {
+            d.items = d.items.filter(i => i.id !== id);
+        }
+
+        // Nếu xóa hết món thì dọn bàn
+        if (d.items.length === 0) delete duLieuCacBan[banHienTai];
+
+        luu(); 
+        capNhatDonHang(); 
+        hienThiBan();
+    }
+}
+
+
+    function suaNote(id, val) { duLieuCacBan[banHienTai].items.find(i => i.id === id).note = val; luu(); }
+function luuMenu() {
+    localStorage.setItem('phoTuy_MenuStats', JSON.stringify(MENU));
+}
+function chuyenBuoc(st) {
+    const d = duLieuCacBan[banHienTai];
+    if (!d) return;
+
+    // 1. XÁC NHẬN IN HÓA ĐƠN & GỬI BẾP
+    if (st === 'printed' && d.trangThai === 'ordering') {
+        if (confirm(`Xác nhận in hóa đơn cho ${banHienTai}?`)) {
+            d.items.forEach(item => {
+                let tenMonGoc = ""; 
+                let heSoNhan = 1;   
+
+                if (item.ten === 'Túy Tâm' || item.ten.includes("Tâm Châu")) {
+                    tenMonGoc = 'Túy Tâm';
+                } 
+                else if (item.ten === 'Túy Thượng' || item.ten.includes("Thượng Thủy")) {
+                    tenMonGoc = 'Túy Thượng';
+                } 
+                else if (item.ten.includes("Song Long")) {
+                    tenMonGoc = 'Túy Thượng';
+                    heSoNhan = 2; 
+                }
+
+                if (tenMonGoc) {
+                    const monGoc = MENU.find(m => m.ten === tenMonGoc);
+                    if (monGoc) {
+                        let slHienTai = Number(monGoc.soldToday) || 0;
+                        monGoc.soldToday = slHienTai + (Number(item.sl) * heSoNhan);
+                    }
+                }
+            });
+            
+            luuMenu();           
+            renderStockStatus(); 
+            
+            d.trangThai = st;    
+            hienThiBan();
+            capNhatDonHang();
+
+            // --- CẬP NHẬT THỐNG KÊ (Số bát bán) ---
+            if (typeof capNhatThongKeNhanh === "function") capNhatThongKeNhanh();
+        }
+    }
+    // 2. XÁC NHẬN THANH TOÁN
+    else if (st === 'paid') {
+        const sub = d.items.reduce((s, i) => s + (i.gia * i.sl), 0);
+        let phanTramGiam = 0;
+        if (d.voucher === 'tuytam') phanTramGiam = 5;
+        else if (d.voucher === 'tuythuong') phanTramGiam = 10;
+        else if (d.voucher === 'photuy11') phanTramGiam = 15;
+
+        const tienGiam = Math.round(sub * (phanTramGiam / 100));
+        const sauGiam = sub - tienGiam;
+        const tax = Math.round(sauGiam * 0.02);
+        const totalValChinhXac = sauGiam + tax;
+
+        const thongBao = `💰 XÁC NHẬN THANH TOÁN 💰\n--------------------------\n📍 Vị trí: ${banHienTai}\n💵 Tạm tính: ${sub.toLocaleString()}đ\n🎁 Giảm giá: -${tienGiam.toLocaleString()}đ (${d.voucher || 'Không'})\n🧾 Thuế (2%): ${tax.toLocaleString()}đ\n--------------------------\n🔥 TỔNG THU: ${totalValChinhXac.toLocaleString()}đ`;
+
+        if (confirm(thongBao)) {
+            if (typeof truKho === "function") d.items.forEach(i => truKho(i.ten, i.sl));
+
+            const chiTietLichSu = d.items.map(i => {
+                let tenHienThi = i.ten;
+                if (i.gia === 0 || i.isReward) tenHienThi += " (🎁)";
+                return `${tenHienThi}${i.sl > 1 ? 'x' + i.sl : ''}`;
+            }).join(", ");
+
+            lichSu.unshift({ 
+                ngay: new Date().toLocaleDateString('vi-VN'),
+                gio: new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}), 
+                viTri: banHienTai, 
+                khach: d.khach || "Lẻ", 
+                chiTiet: chiTietLichSu + (d.voucher ? ` [Mã: ${d.voucher.toUpperCase()}]` : ""),
+                tong: totalValChinhXac 
+            });
+
+            localStorage.setItem('phoTuy_H12', JSON.stringify(lichSu)); 
+
+            d.trangThai = st;
+            hienThiLichSu(); 
+
+            // --- CẬP NHẬT THỐNG KÊ (Doanh thu) ---
+            if (typeof capNhatThongKeNhanh === "function") capNhatThongKeNhanh();
+        }
+    }
+    // 3. XÁC NHẬN DỌN BÀN
+    else if (st === 'empty') {
+        if (confirm(`Xác nhận đã dọn sạch ${banHienTai}?`)) {
+            delete duLieuCacBan[banHienTai];
+            const inputKhach = document.getElementById('cust-name-input');
+            if (inputKhach) inputKhach.value = "";
+        } else {
+            return;
+        }
+    }
+    else {
+        d.trangThai = st;
+    }
+
+    // --- ĐỒNG BỘ GIAO DIỆN ---
+    dongBoMauSacSelected(); 
+    luu();           
+    luuMenu();       
+    hienThiBan(); 
+    capNhatDonHang();
+    hienThiMenu();   
+    renderStockStatus(); 
+    
+    // Gọi thêm 1 lần ở cuối để chắc chắn mọi thay đổi trạng thái đều cập nhật bảng thống kê
+    if (typeof capNhatThongKeNhanh === "function") capNhatThongKeNhanh();
+}
+
+// Hàm hiển thị ngày tháng (Giữ nguyên bên ngoài)
+function displayCurrentDate() {
+    const dateElement = document.getElementById('current-date-display');
+    if (dateElement) {
+        const now = new Date();
+        const options = { day: '2-digit', month: '2-digit', year: 'numeric' };
+        dateElement.innerText = now.toLocaleDateString('vi-VN', options);
+    }
+}
+displayCurrentDate();
+
+
+  function hienThiLichSu(filterDate = null) {
+    const historyBody = document.getElementById('history-body');
+    const totalView = document.getElementById('today-total-view');
+    
+    // 1. KIỂM TRA QUYỀN: Nếu là khách thì không cho xem dữ liệu
+    if (sessionStorage.getItem("userRole") === "guest") {
+        historyBody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:20px; color:#999; font-style:italic;">
+            🔒 Bạn không có quyền xem dữ liệu này. Vui lòng đăng nhập!
+        </td></tr>`;
+        if (totalView) totalView.innerHTML = "0đ";
+        return; // Thoát hàm ngay lập tức
+    }
+
+    let totalDay = 0;
+    
+    // 2. Lọc và render dữ liệu (Chỉ chạy khi KHÔNG PHẢI là guest)
+    const rows = lichSu.filter(h => {
+        if (!filterDate) return true;
+        let d = new Date(filterDate).toLocaleDateString('vi-VN');
+        return h.ngay === d;
+    }).map(h => {
+        totalDay += h.tong;
+        return `<tr>
+            <td style="width: 75px; text-align: center;">${h.ngay}</td>
+            <td style="width: 70px; text-align: center;">${h.gio}</td>
+            <td style="width: 60px; text-align: center;">${h.viTri}</td>
+            <td style="width: 90px; text-align: left;">${h.khach}</td>
+            <td style="text-align: left; padding: 5px;">${h.chiTiet}</td>
+            <td style="width: 100px; text-align: right; color: #d32f2f;">
+                <b>${h.tong.toLocaleString()}đ</b>
+            </td>
+        </tr>`;
+    }).join("");
+
+    historyBody.innerHTML = rows;
+
+    // Cập nhật tổng tiền
+    if (totalView) {
+        totalView.innerHTML = `<span class="revenue-blink">${totalDay.toLocaleString()}đ</span>`;
+    }
+}
+
+
+
+    function nhapKho() {
+        const id = prompt("Mã nguyên liệu (banh_pho, thit_bo, nuoc_dung, trung, quay):");
+        if (KHO[id]) {
+            const sl = parseInt(prompt(`Nhập số lượng ${KHO[id].ten} thêm vào (${KHO[id].dvt}):`));
+            if (sl) { KHO[id].ton += sl; hienThiKho(); }
+        } else if (id) alert("Mã không tồn tại!");
+    }
+
+    /* Modal & Gộp/Tách */
+function moModalGop() {
+    document.getElementById('modal-title').innerText = `Gộp [${banHienTai}] vào bàn:`;
+    const body = document.getElementById('modal-body');
+    
+    body.innerHTML = [...TABLES, ...BARS]
+        .filter(t => t !== banHienTai)
+        .map(t => {
+            const coKhach = duLieuCacBan[t] && duLieuCacBan[t].items.length > 0;
+            return `
+                <div class="modal-item" onclick="thucHienGop('${t}')">
+                    <span style="font-weight:bold;">📍 ${t}</span> 
+                    <span style="background: ${coKhach ? '#e8f5e9' : '#f5f5f5'}; color: ${coKhach ? '#2e7d32' : '#9e9e9e'};">
+                        ${coKhach ? '● Đang có khách' : '○ Bàn trống'}
+                    </span>
+                </div>
+            `;
+        }).join('');
+        
+    document.getElementById('modal-container').style.display = 'flex';
+}
+function thucHienGop(target) {
+    // Khởi tạo bàn đích nếu chưa có dữ liệu
+    if (!duLieuCacBan[target]) {
+        duLieuCacBan[target] = { trangThai: 'ordering', items: [], khach: '' };
+    }
+
+    // Chuyển món sang bàn đích
+    duLieuCacBan[banHienTai].items.forEach(newItem => {
+        const oldItem = duLieuCacBan[target].items.find(i => i.ten === newItem.ten && i.note === newItem.note);
+        if (oldItem) {
+            oldItem.sl += newItem.sl; 
+        } else {
+            duLieuCacBan[target].items.push({...newItem});
+        }
+    });
+
+    // Gộp tên khách nếu bàn đích chưa có tên
+    if (!duLieuCacBan[target].khach) {
+        duLieuCacBan[target].khach = duLieuCacBan[banHienTai].khach;
+    }
+
+    // Reset bàn cũ về trống thay vì delete hoàn toàn để tránh lỗi render
+    duLieuCacBan[banHienTai] = null; 
+    
+    dongModal(); 
+    chonBan(target); // Tự động chuyển sang xem bàn vừa gộp vào
+    luu();
+    alert(`Đã gộp thành công vào bàn ${target}`);
+}
+function switchTab(tabId) {
+    // 1. Ẩn tất cả các nội dung tab (Sơ đồ, Kho, Hội viên)
+    const contents = document.querySelectorAll('.tab-content');
+    contents.forEach(content => {
+        content.style.display = 'none';
+        content.classList.remove('active');
+    });
+
+    // 2. Gỡ bỏ class active ở các nút bấm
+    const tabs = document.querySelectorAll('.tab-btn');
+    tabs.forEach(tab => tab.classList.remove('active'));
+
+    // 3. Hiển thị tab vừa bấm
+    const targetTab = document.getElementById(tabId);
+    if (targetTab) {
+        targetTab.style.display = 'block';
+        targetTab.classList.add('active');
+    }
+
+    // 4. Highlight nút bấm hiện tại
+    // Tìm nút nào có chứa tham số tabId trong thuộc tính onclick
+    const activeBtn = Array.from(tabs).find(btn => btn.getAttribute('onclick').includes(tabId));
+    if (activeBtn) activeBtn.classList.add('active');
+    
+    // Nếu chuyển sang tab hội viên thì vẽ lại bảng cho chắc chắn
+    if(tabId === 'tab-hoi-vien') hienThiHoiVien();
+}
+let listHoiVien = JSON.parse(localStorage.getItem('phoTuyMembers')) || [];
+
+// 2. Hàm xử lý khi bấm nút "LƯU THÔNG TIN"
+let editIndex = -1;
+
+function themHoiVien() {
+    const ten = document.getElementById('hv-ten').value.trim();
+    const sdt = document.getElementById('hv-sdt').value.trim();
+    const ngaysinh = document.getElementById('hv-ngaysinh').value;
+    const sothich = document.getElementById('hv-sothich').value.trim();
+
+    if (ten === "" || sdt === "") {
+        alert("⚠️ Vui lòng nhập đầy đủ Tên và Số điện thoại!");
+        return;
+    }
+
+    if (editIndex === -1) {
+        // TRƯỜNG HỢP THÊM MỚI: Khởi tạo điểm bằng 0
+        const khachHang = { 
+            ten, sdt, ngaysinh, sothich, 
+            diemTam: 0, 
+            diemThuong: 0 
+        };
+        listHoiVien.push(khachHang);
+        alert("✅ Đã thêm hội viên thành công!");
+    } else {
+        // TRƯỜNG HỢP ĐANG SỬA: Giữ lại điểm cũ (không ghi đè bằng 0)
+        listHoiVien[editIndex].ten = ten;
+        listHoiVien[editIndex].sdt = sdt;
+        listHoiVien[editIndex].ngaysinh = ngaysinh;
+        listHoiVien[editIndex].sothich = sothich;
+        
+        alert("✅ Đã cập nhật thông tin thành công!");
+        editIndex = -1;
+        document.querySelector("button[onclick='themHoiVien()']").innerText = "+ THÊM HỘI VIÊN";
+        document.querySelector("button[onclick='themHoiVien()']").style.background = "#2e7d32";
+    }
+
+    localStorage.setItem('phoTuyMembers', JSON.stringify(listHoiVien));
+    
+    // Xóa trắng ô nhập
+    document.getElementById('hv-ten').value = "";
+    document.getElementById('hv-sdt').value = "";
+    document.getElementById('hv-ngaysinh').value = "";
+    document.getElementById('hv-sothich').value = "";
+
+    hienThiHoiVien();
+}
+function suaHoiVien(index) {
+    editIndex = index;
+    const kh = listHoiVien[index];
+
+    // Đưa dữ liệu lên các ô nhập
+    document.getElementById('hv-ten').value = kh.ten;
+    document.getElementById('hv-sdt').value = kh.sdt;
+    document.getElementById('hv-ngaysinh').value = kh.ngaysinh;
+    document.getElementById('hv-sothich').value = kh.sothich;
+
+    // Đổi màu và tên nút để nhận biết đang sửa
+    const btn = document.querySelector("button[onclick='themHoiVien()']");
+    btn.innerText = "💾 CẬP NHẬT THAY ĐỔI";
+    btn.style.background = "#194dbd"; // Đổi sang màu xanh dương khi sửa
+    
+    // Cuộn lên đầu để người dùng thấy ô nhập
+    document.getElementById('hv-ten').focus();
+}
+
+function hienThiHoiVien() {
+    const body = document.getElementById('ds-hoi-vien-body');
+    if (!body) return;
+
+    listHoiVien = JSON.parse(localStorage.getItem('phoTuyMembers')) || [];
+    body.innerHTML = "";
+
+    listHoiVien.forEach((kh, index) => {
+        let ngaySinhStr = kh.ngaysinh ? kh.ngaysinh.split('-').reverse().join('/') : '-';
+        
+        // Lấy điểm từng loại
+        let tam = Number(kh.diemTam) || 0;
+        let thuong = Number(kh.diemThuong) || 0;
+        let tongDiem = tam + thuong; // TÍNH TỔNG
+
+        const row = `
+            <tr style="border-bottom: 1px solid #eee;">
+                <td style="padding: 8px;">
+                    <div style="font-weight: bold; color: #d32f2f;">${kh.ten}</div>
+                    <div style="font-size: 11px; color: #2e7d32; font-weight: bold; line-height: 1.4;">
+                        🥣 Tích lũy: ${tongDiem}/10 bát <br>
+                        <span style="font-size: 10px; color: #666; font-weight: normal;">
+                            (Tâm: ${tam} | Thượng: ${thuong})
+                        </span>
+                    </div>
+                </td>
+                <td style="padding: 8px; text-align: center;">
+                    <div style="font-weight: bold;">${kh.sdt}</div>
+                    <div style="font-size: 11px; color: #444;">🎂 ${ngaySinhStr}</div>
+                </td>
+                <td style="padding: 8px; text-align: center; display: flex; gap: 4px; justify-content: center; align-items: center;">
+                    <button onclick="suaHoiVien(${index})" style="background: #ffa000; color: white; border: none; border-radius: 4px; padding: 6px 8px; cursor: pointer; font-size: 10px;">Sửa</button>
+                    <button onclick="xoaHoiVien(${index})" style="background: #ff5252; color: white; border: none; border-radius: 4px; padding: 6px 8px; cursor: pointer; font-size: 10px;">X</button>
+                </td>
+            </tr>
+        `;
+        body.innerHTML += row;
+    }); kiemTraSinhNhatHomNay(); 
+}
+
+function toggleDarkMode() {
+    const body = document.documentElement;
+    const btn = document.getElementById('dark-mode-toggle');
+    const span = btn.querySelector('span');
+    
+    if (body.getAttribute('data-theme') === 'dark') {
+        body.removeAttribute('data-theme');
+        btn.style.background = '#333';
+        btn.style.color = '#fff';
+        btn.innerHTML = '🌙 <span>Tối</span>';
+        localStorage.setItem('theme', 'light');
+    } else {
+        body.setAttribute('data-theme', 'dark');
+        btn.style.background = '#f1c40f'; // Màu vàng nắng
+        btn.style.color = '#333';
+        btn.innerHTML = '☀️ <span>Sáng</span>';
+        localStorage.setItem('theme', 'dark');
+    }
+}
+// Kiểm tra tùy chọn đã lưu khi mở trang
+document.addEventListener('DOMContentLoaded', () => {
+    const savedTheme = localStorage.getItem('theme');
+    if (savedTheme === 'dark') {
+        document.documentElement.setAttribute('data-theme', 'dark');
+        document.getElementById('dark-mode-toggle').innerHTML = '☀️ Chế độ sáng';
+    }
+});
+function xoaHoiVien(index) {
+    if (confirm("Bạn có chắc chắn muốn xóa hội viên này?")) {
+        listHoiVien.splice(index, 1);
+        localStorage.setItem('phoTuyMembers', JSON.stringify(listHoiVien));
+        hienThiHoiVien();
+    }
+}
+
+// Tự động nạp danh sách khi vừa mở web
+document.addEventListener('DOMContentLoaded', hienThiHoiVien);
+function toggleStats() {
+    const panel = document.getElementById('quick-stats-panel');
+    const btn = document.getElementById('btn-stats-toggle');
+    
+    if (panel.style.display === 'none') {
+        capNhatThongKeNhanh(); // Tính toán số liệu mới nhất trước khi hiện
+        panel.style.display = 'block';
+        btn.style.transform = 'scale(0.9) rotate(90deg)';
+        btn.style.background = '#333';
+    } else {
+        panel.style.display = 'none';
+        btn.style.transform = 'scale(1) rotate(0deg)';
+        btn.style.background = '#d32f2f';
+    }
+}
+
+// 2. Hàm tính toán dữ liệu thực tế
+function capNhatThongKeNhanh() {
+    const homNay = new Date().toLocaleDateString('vi-VN');
+    
+    // 1. Tính toán giá trị mới (ĐÍNH)
+    const doanhThuMoi = lichSu
+        .filter(don => don.ngay === homNay)
+        .reduce((sum, don) => sum + (Number(don.tong) || 0), 0);
+
+    const tam = MENU.find(m => m.ten === 'Túy Tâm')?.soldToday || 0;
+    const thuong = MENU.find(m => m.ten === 'Túy Thượng')?.soldToday || 0;
+    const tongBatMoi = Number(tam) + Number(thuong);
+
+    // 2. Lấy giá trị cũ đang hiển thị (GỐC)
+    const revEl = document.getElementById('stat-revenue');
+    const bowlEl = document.getElementById('stat-total-bowls');
+
+    // Chuyển đổi text hiện tại thành số (bỏ 'đ', 'bát' và dấu phẩy)
+    const doanhThuCu = parseInt(revEl.innerText.replace(/\D/g, '')) || 0;
+    const tongBatCu = parseInt(bowlEl.innerText.replace(/\D/g, '')) || 0;
+
+    // 3. Chạy hiệu ứng nhảy số trong 1 giây (1000ms)
+    hieuUngSoChay('stat-revenue', doanhThuCu, doanhThuMoi, 1000);
+    hieuUngSoChay('stat-total-bowls', tongBatCu, tongBatMoi, 1000);
+
+    // 4. Món chạy nhất và đổi màu (Giữ nguyên)
+    let monMax = { ten: "Chưa bán", sold: 0 };
+    MENU.forEach(mon => {
+        if ((Number(mon.soldToday) || 0) > monMax.sold) {
+            monMax = { ten: mon.ten, sold: Number(mon.soldToday) };
+        }
+    });
+    document.getElementById('stat-best-seller').innerText = monMax.ten + " (" + monMax.sold + ")";
+
+    // Hiệu ứng đổi màu xanh lá khi có tiền mới
+    if (doanhThuMoi > doanhThuCu) {
+        revEl.style.transition = "0.3s";
+        revEl.style.color = "#4caf50";
+        setTimeout(() => { revEl.style.color = "#e65100"; }, 1500);
+    }
+}
+
+// Hàm xử lý nhảy số mượt mà
+function hieuUngSoChay(id, start, end, duration) {
+    const obj = document.getElementById(id);
+    if (!obj) return;
+    
+    let startTimestamp = null;
+    const step = (timestamp) => {
+        if (!startTimestamp) startTimestamp = timestamp;
+        const progress = Math.min((timestamp - startTimestamp) / duration, 1);
+        const currentVal = Math.floor(progress * (end - start) + start);
+        
+        // Nếu là tiền thì thêm .toLocaleString() và chữ đ
+        if (id === 'stat-revenue') {
+            obj.innerText = currentVal.toLocaleString() + "đ";
+        } else {
+            obj.innerText = currentVal + (id === 'stat-total-bowls' ? " bát" : "");
+        }
+
+        if (progress < 1) {
+            window.requestAnimationFrame(step);
+        }
+    };
+    window.requestAnimationFrame(step);
+}
+    function moModalTachMón() {
+        if (!banHienTai || !duLieuCacBan[banHienTai]) return;
+        document.getElementById('modal-title').innerText = `Bước 1: Chọn món để tách`;
+        const body = document.getElementById('modal-body');
+        body.innerHTML = duLieuCacBan[banHienTai].items.map(item => `<div class="modal-item" onclick="moModalChonBànTách(${item.id})"><span>${item.ten} ${item.sl > 1 ? '(Tách 1)' : ''}</span> ✂️</div>`).join('');
+        document.getElementById('modal-container').style.display = 'flex';
+    }
+
+    function moModalChonBànTách(itemId) {
+        mónĐangTách = itemId;
+        document.getElementById('modal-title').innerText = `Bước 2: Chọn bàn chuyển đến`;
+        const body = document.getElementById('modal-body');
+        body.innerHTML = [...TABLES, ...BARS].filter(t => t !== banHienTai).map(t => `<div class="modal-item" onclick="thucHienTachDenBàn('${t}')"><span>➡️ Đến ${t}</span> <span>${duLieuCacBan[t] ? '●' : '○'}</span></div>`).join('');
+    }
+
+    function thucHienTachDenBàn(targetBan) {
+        const idx = duLieuCacBan[banHienTai].items.findIndex(i => i.id === mónĐangTách);
+        const itemGoc = duLieuCacBan[banHienTai].items[idx];
+        const itemMới = { ...itemGoc, sl: 1, id: Date.now() };
+        if (itemGoc.sl > 1) itemGoc.sl -= 1; else duLieuCacBan[banHienTai].items.splice(idx, 1);
+        if (!duLieuCacBan[targetBan]) duLieuCacBan[targetBan] = { trangThai: 'ordering', items: [itemMới], khach: (duLieuCacBan[banHienTai].khach || "") + " (Tách)" };
+        else {
+            const itemĐãCó = duLieuCacBan[targetBan].items.find(i => i.ten === itemMới.ten && i.note === itemMới.note);
+            if (itemĐãCó) itemĐãCó.sl += 1; else duLieuCacBan[targetBan].items.push(itemMới);
+        }
+        if (duLieuCacBan[banHienTai].items.length === 0) delete duLieuCacBan[banHienTai];
+        dongModal(); capNhatDonHang(); hienThiBan(); luu();
+    }
+
+    function dongModal() { document.getElementById('modal-container').style.display = 'none'; mónĐangTách = null; }
+    function luuKhachHang() { if(banHienTai) { if(!duLieuCacBan[banHienTai]) themMon(0); duLieuCacBan[banHienTai].khach = document.getElementById('cust-name-input').value; luu(); hienThiBan(); } }
+    function luu() { localStorage.setItem('phoTuy_V12', JSON.stringify(duLieuCacBan)); }
+function locDoanhThu(){
+ 
+let d=document.getElementById("filter-date").value
+ 
+if(!d){
+alert("Chọn ngày cần xem")
+return
+}
+ 
+hienThiLichSu(d)
+ 
+}
+ 
+function xemTatCa(){
+ 
+document.getElementById("filter-date").value=""
+ 
+hienThiLichSu()
+ 
+}
+
+function capNhatGoiY() {
+    const list = document.getElementById('members-list');
+    if (!list) return;
+    
+    const ds = JSON.parse(localStorage.getItem('phoTuyMembers')) || [];
+    
+    // Hiện SĐT kèm Tên để dễ chọn
+    list.innerHTML = ds.map(m => 
+        `<option value="${m.sdt}">${m.ten} - ${m.sothich || 'Không'}</option>`
+    ).join('');
+}
+
+
+function xuLyTimHoiVien(val) {
+    if (!banHienTai) return;
+
+    const input = document.getElementById('cust-name-input');
+    let ds = JSON.parse(localStorage.getItem('phoTuyMembers')) || [];
+    const khach = ds.find(m => val.includes(m.sdt));
+
+    if (!duLieuCacBan[banHienTai]) {
+        duLieuCacBan[banHienTai] = { trangThai: 'ordering', items: [], khach: '' };
+    }
+
+    if (khach) {
+        const info = `${khach.ten} (${khach.sdt})`;
+        input.value = info;
+        duLieuCacBan[banHienTai].khach = info;
+        
+        input.style.borderColor = "#2e7d32";
+        input.style.backgroundColor = "#f1f8e9";
+  // --- 🎂 MỚI: KIỂM TRA SINH NHẬT KHI CHỌN KHÁCH ---
+        if (khach.ngaysinh) {
+            const today = new Date();
+            const currentDay = today.getDate();
+            const currentMonth = today.getMonth() + 1;
+
+            // Cắt chuỗi YYYY-MM-DD
+            const parts = khach.ngaysinh.split('-'); 
+            const bDay = parseInt(parts[2]);
+            const bMonth = parseInt(parts[1]);
+
+            if (currentDay === bDay && currentMonth === bMonth) {
+                // 1. Hiển thị thông báo cực mạnh cho phục vụ
+                setTimeout(() => {
+                    // Nếu bạn đã có hàm banPhaoHoa từ trước, hãy gọi nó ở đây
+                    if (typeof banPhaoHoa === 'function') banPhaoHoa();
+
+                    alert(`🎊 CHÚC MỪNG SINH NHẬT! 🎊\n\nHôm nay là sinh nhật của khách hàng: ${khach.ten.toUpperCase()}\n\nHãy gửi lời chúc và tư vấn món quà tặng kèm cho khách nhé! 🐉✨`);
+                    
+                    // Đổi màu ô nhập tên sang màu vàng rực rỡ để đánh dấu
+                    input.style.backgroundColor = "#fff9c4"; 
+                    input.style.borderColor = "#fbc02d";
+                }, 800);
+            }
+        }
+        
+        // --- 1. LOGIC TẶNG PHỞ / NÂNG CẤP (Mốc 10 bát) ---
+        if (khach.coQuaPho) {
+            setTimeout(() => {
+                // Kiểm tra chính xác biến loaiQuaPho từ hàm thanh toán lưu sang
+                let isUpgrade = (khach.loaiQuaPho === "UPGRADE_PRICE"); 
+                let loaiQuaText = isUpgrade ? "NÂNG CẤP Túy Thượng giá 50.000đ" : "MIỄN PHÍ 1 bát Túy Thượng (0đ)";
+                
+                if (confirm(`🎊 QUÀ TẶNG CHỜ: Khách ${khach.ten} được ${loaiQuaText}!\n\nXác nhận THÊM VÀO ĐƠN ngay bây giờ?`)) {
+                    const indexPho = MENU.findIndex(m => m.ten === "Túy Thượng");
+                    if (indexPho !== -1) {
+                        // Tạm thời tắt hienThiBan để tránh lag khi set giá
+                        themMon(indexPho); 
+                        
+                        const items = duLieuCacBan[banHienTai].items;
+                        const lastItem = items[items.length - 1];
+                        
+                        if (lastItem && lastItem.ten === "Túy Thượng") {
+                            if (isUpgrade) {
+                                // --- NÂNG CẤP: Gán giá 50.000đ ---
+                                lastItem.gia = 50000; 
+                                lastItem.note = "NÂNG CẤP GIÁ 50K";
+                            } else {
+                                // --- MIỄN PHÍ: Gán giá 0đ ---
+                                lastItem.gia = 0;
+                                lastItem.note = "MIỄN PHÍ 100%";
+                            }
+                        }
+
+                        // Reset trạng thái
+                        khach.coQuaPho = false;
+                        khach.loaiQuaPho = ""; 
+                        khach.diemTam = 0; 
+                        khach.diemThuong = 0;
+
+                        localStorage.setItem('phoTuyMembers', JSON.stringify(ds));
+                        if (typeof listHoiVien !== 'undefined') listHoiVien = ds;
+                        
+                        hienThiHoiVien();
+                        capNhatDonHang();
+                        alert(`✅ Đã thêm: ${loaiQuaText}`);
+                    }
+                }
+            }, 300);
+        }
+
+        // --- 2. LOGIC TẶNG TRỨNG CHẦN (Mốc 5 bát) ---
+        if (khach.coQuaTrung) {
+            setTimeout(() => {
+                if (confirm(`🥚 QUÀ TẶNG CHỜ: Khách ${khach.ten} có 1 suất Trứng chần miễn phí!\n\nXác nhận THÊM VÀO ĐƠN?`)) {
+                    const indexTrung = MENU.findIndex(m => m.ten === "Túy Long Hỏa Châu");
+                    if (indexTrung !== -1) {
+                        themMon(indexTrung); 
+                        const items = duLieuCacBan[banHienTai].items;
+                        const lastItem = items[items.length - 1];
+                        if (lastItem && lastItem.ten === "Túy Long Hỏa Châu") {
+                            lastItem.gia = 0; 
+                            lastItem.note = "Quà mốc 5 bát";
+                        }
+                        khach.coQuaTrung = false;
+                        localStorage.setItem('phoTuyMembers', JSON.stringify(ds));
+                        if (typeof listHoiVien !== 'undefined') listHoiVien = ds;
+                        hienThiHoiVien();
+                        capNhatDonHang();
+                    }
+                }
+            }, 600); 
+        }
+    } else {
+        duLieuCacBan[banHienTai].khach = val;
+    }
+    luu();
+}
+capNhatGoiY();
+</script>
+<script type="module">
+    import { initializeApp } from "https://gstatic.com";
+    import { getDatabase, ref, update, onValue } from "https://gstatic.com";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyAtwr87l4pjnInOvL_9TMkBRi-xzkp2YGA",
+  authDomain: "pho-tuy.firebaseapp.com",
+  databaseURL: "https://pho-tuy-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "pho-tuy",
+  storageBucket: "pho-tuy.firebasestorage.app",
+  messagingSenderId: "35188816759",
+  appId: "1:35188816759:web:bc02d1bf99ad16e6f3bf72",
+  measurementId: "G-HCQWD384F9"
+};
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+
+    // ĐÂY LÀ CHỖ QUAN TRỌNG: Kết nối hàm cũ với Firebase
+    window.banPhoRealtime = function(monAn, soLuongMoi) {
+        // Cập nhật lên Firebase
+        update(ref(db, 'kho/' + monAn), {
+            count: soLuongMoi
+        });
+        
+        // Gọi hàm cũ của bạn nếu cần (ví dụ để lưu lịch sử local)
+        // tinhTien(); 
+    };
+
+    // Lắng nghe dữ liệu từ Firebase để cập nhật giao diện cho TẤT CẢ mọi người
+    onValue(ref(db, 'kho'), (snapshot) => {
+        const data = snapshot.val();
+        if (data) {
+            // Cập nhật số lượng lên màn hình
+            if(data.phoBo) document.getElementById('count-pho-bo').innerText = data.phoBo.count;
+            if(data.phoGa) document.getElementById('count-pho-ga').innerText = data.phoGa.count;
+            // ... thêm các món khác
+        }
+    });
+function createParticles(e) {
+    // Lấy vị trí chuột khi bấm
+    const x = e.clientX;
+    const y = e.clientY;
+
+    // Tạo 10 hạt bụi
+    for (let i = 0; i < 10; i++) {
+        const particle = document.createElement('div');
+        particle.className = 'particle';
+        document.body.appendChild(particle);
+
+        // Vị trí xuất phát của hạt bụi
+        particle.style.left = x + 'px';
+        particle.style.top = y + 'px';
+
+        // Tính toán hướng bay ngẫu nhiên (tỏa tròn)
+        const destinationX = (Math.random() - 0.5) * 150; // Bay ngang tối đa 150px
+        const destinationY = (Math.random() - 0.5) * 150; // Bay dọc tối đa 150px
+
+        // Gán hướng bay vào biến CSS
+        particle.style.setProperty('--x', `${destinationX}px`);
+        particle.style.setProperty('--y', `${destinationY}px`);
+
+        // Chạy hiệu ứng
+        particle.style.animation = `explode 0.6s forwards`;
+
+        // Xóa hạt bụi sau khi bay xong để tránh nặng máy
+        setTimeout(() => {
+            particle.remove();
+        }, 600);
+    }
+}
+function phongToQR(url) {
+    // 1. Tạo lớp phủ đen mờ
+    const overlay = document.createElement('div');
+    overlay.id = 'qr-overlay';
+    overlay.style.position = 'fixed';
+    overlay.style.top = '0';
+    overlay.style.left = '0';
+    overlay.style.width = '100%';
+    overlay.style.height = '100%';
+    overlay.style.backgroundColor = 'rgba(0,0,0,0.85)';
+    overlay.style.zIndex = '99999';
+    overlay.style.display = 'flex';
+    overlay.style.alignItems = 'center';
+    overlay.style.justifyContent = 'center';
+    overlay.style.cursor = 'zoom-out';
+
+    // 2. Chèn ảnh QR vào giữa
+    overlay.innerHTML = `
+        <div style="background: white; padding: 20px; border-radius: 15px; text-align: center; box-shadow: 0 0 20px rgba(255,255,255,0.2);">
+            <img src="${url}" style="width: 350px; height: 350px; display: block; border-radius: 10px;">
+            <p style="margin-top: 15px; font-weight: bold; color: #333; font-family: sans-serif;">QUÉT MÃ THANH TOÁN</p>
+            <p style="font-size: 12px; color: #666;">(Nhấn vào vùng trống để đóng)</p>
+        </div>
+    `;
+
+    // 3. Đóng khi click vào vùng bất kỳ
+    overlay.onclick = function() {
+        document.body.removeChild(overlay);
+    };
+
+    document.body.appendChild(overlay);
+}
+
+
+</script>
+<div style="position: fixed; bottom: 20px; right: 20px; display: flex; flex-direction: column; gap: 15px; z-index: 9999;">
+    
+    <!-- 1. Nút Thống kê (Nằm trên cùng) -->
+    <div id="btn-stats-toggle" onclick="toggleStats()" 
+         style="width: 50px; height: 50px; background: #333; color: white; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 24px; cursor: pointer; box-shadow: 0 4px 15px rgba(0,0,0,0.3); transition: 0.3s;">
+        📊
+    </div>
+
+    <!-- 2. Nút Nhắn tin Messenger -->
+    <a href="https://web.facebook.com/messages/e2ee/t/9270876182967378/" target="_blank"
+       style="width: 50px; height: 50px; background: #0084ff; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; text-decoration: none; box-shadow: 0 4px 10px rgba(0,0,0,0.3); font-size: 24px; animation: pulse 3s infinite;">
+       💬
+    </a>
+
+    <!-- 3. Nút Gọi điện ngay -->
+    <a href="tel:0386261593" title="Gọi hotline"
+       style="width: 50px; height: 50px; background: #d32f2f; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; text-decoration: none; box-shadow: 0 4px 10px rgba(0,0,0,0.3); font-size: 24px; animation: pulse 2s infinite;">
+       📞
+    </a>
+</div>
+
+<!-- Bảng thống kê (Mặc định ẩn) - Căn theo lề phải -->
+<div id="quick-stats-panel" 
+     style="position: fixed; bottom: 210px; right: 20px; width: 220px; background: white; border-radius: 12px; box-shadow: 0 8px 25px rgba(0,0,0,0.2); z-index: 9998; display: none; overflow: hidden; border: 1px solid #eee; transition: 0.3s;">
+    <div style="background: #d32f2f; color: white; padding: 10px; font-weight: bold; font-size: 13px; display: flex; justify-content: space-between;">
+        <span>📊 THỐNG KÊ NHANH</span>
+        <span onclick="toggleStats()" style="cursor:pointer">✕</span>
+    </div>
+    <div style="padding: 15px; display: flex; flex-direction: column; gap: 12px;">
+        <div style="background: #fff8e1; padding: 8px; border-radius: 6px;">
+            <div style="font-size: 10px; color: #856404;">DOANH THU HÔM NAY</div>
+            <div id="stat-revenue" style="font-size: 16px; font-weight: bold; color: #e65100;">0đ</div>
+        </div>
+        <!-- Tổng bát đã bán với hiệu ứng nhảy số Up -->
+<div style="background: #e8f5e9; padding: 8px; border-radius: 6px; display: flex; flex-direction: column;">
+    <div style="font-size: 10px; color: #2e7d32;">BÁT ĐÃ BÁN</div>
+    <div style="display: flex; align-items: baseline; gap: 4px;">
+        <!-- Container chứa các con số nhảy -->
+        <div id="stat-total-bowls" style="font-size: 20px; font-weight: bold; color: #2e7d32; height: 24px; overflow: hidden; display: flex;">
+            0
+        </div>
+        <span style="font-size: 12px; color: #2e7d32; font-weight: bold;">bát</span>
+    </div>
+</div>
+        <div style="background: #fce4ec; padding: 8px; border-radius: 6px;">
+            <div style="font-size: 10px; color: #c2185b;">CHẠY NHẤT</div>
+            <div id="stat-best-seller" style="font-size: 12px; font-weight: bold; color: #c2185b;">...</div>
+        </div>
+    </div>
+</div>
+</body>
+</html>
+</style>
+</body>
+</html>
